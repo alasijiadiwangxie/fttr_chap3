@@ -12,6 +12,7 @@ public final class SimConfig {
     public final int seeds;
     public final double wifiCycleSeconds;
     public final double ponCycleSeconds;
+    public final double ponUpstreamRateBps;
     public final double fullRate80Bps;
     public final double sigmaFsDb;
     public final double rhoRru;
@@ -42,6 +43,7 @@ public final class SimConfig {
             int seeds,
             double wifiCycleSeconds,
             double ponCycleSeconds,
+            double ponUpstreamRateBps,
             double fullRate80Bps,
             double sigmaFsDb,
             double rhoRru,
@@ -70,6 +72,7 @@ public final class SimConfig {
         this.seeds = seeds;
         this.wifiCycleSeconds = wifiCycleSeconds;
         this.ponCycleSeconds = ponCycleSeconds;
+        this.ponUpstreamRateBps = ponUpstreamRateBps;
         this.fullRate80Bps = fullRate80Bps;
         this.sigmaFsDb = sigmaFsDb;
         this.rhoRru = rhoRru;
@@ -102,6 +105,7 @@ public final class SimConfig {
                 20,
                 0.001,
                 0.000125,
+                10_000_000_000.0,
                 1.2e9,
                 0.0,
                 0.4,
@@ -136,7 +140,8 @@ public final class SimConfig {
     public SimConfig withStaPerSfu(int staPerSfu) {
         return new SimConfig(
                 sfuCount, staPerSfu, mcs, totalTones80, binsPerSubblock, subblockCount,
-                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, fullRate80Bps,
+                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, ponUpstreamRateBps,
+                fullRate80Bps,
                 sigmaFsDb, rhoRru, rhoDru, druPenaltyDb, druOverheadRatio,
                 sigmoidSlopeDb, mcsThresholdDb, perRef, sigmaRefDb, weakThresholdDb, riskWeight,
                 commonFadingShare, csiErrorStdDb, rruDensityPenaltyDbPerExtraSta,
@@ -146,7 +151,8 @@ public final class SimConfig {
     public SimConfig withSfuCount(int sfuCount) {
         return new SimConfig(
                 sfuCount, staPerSfu, mcs, totalTones80, binsPerSubblock, subblockCount,
-                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, fullRate80Bps,
+                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, ponUpstreamRateBps,
+                fullRate80Bps,
                 sigmaFsDb, rhoRru, rhoDru, druPenaltyDb, druOverheadRatio,
                 sigmoidSlopeDb, mcsThresholdDb, perRef, sigmaRefDb, weakThresholdDb, riskWeight,
                 commonFadingShare, csiErrorStdDb, rruDensityPenaltyDbPerExtraSta,
@@ -159,17 +165,37 @@ public final class SimConfig {
         }
         return new SimConfig(
                 sfuCount, staPerSfu, mcs, totalTones80, binsPerSubblock, subblockCount,
-                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, fullRate80Bps,
+                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, ponUpstreamRateBps,
+                fullRate80Bps,
                 sigmaFsDb, rhoRru, rhoDru, druPenaltyDb, druOverheadRatio,
                 sigmoidSlopeDb, mcsThresholdDb, perRef, sigmaRefDb, weakThresholdDb, riskWeight,
                 commonFadingShare, csiErrorStdDb, rruDensityPenaltyDbPerExtraSta,
                 modeSwitchMarginRatio, trafficLoadScale);
     }
 
+    public SimConfig withPonUpstreamRateBps(double ponUpstreamRateBps) {
+        if (ponUpstreamRateBps <= 0.0) {
+            throw new IllegalArgumentException("ponUpstreamRateBps must be positive");
+        }
+        return new SimConfig(
+                sfuCount, staPerSfu, mcs, totalTones80, binsPerSubblock, subblockCount,
+                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, ponUpstreamRateBps,
+                fullRate80Bps,
+                sigmaFsDb, rhoRru, rhoDru, druPenaltyDb, druOverheadRatio,
+                sigmoidSlopeDb, mcsThresholdDb, perRef, sigmaRefDb, weakThresholdDb, riskWeight,
+                commonFadingShare, csiErrorStdDb, rruDensityPenaltyDbPerExtraSta,
+                modeSwitchMarginRatio, trafficLoadScale);
+    }
+
+    public double ponBudgetBitsPerWifiCycle() {
+        return ponUpstreamRateBps * wifiCycleSeconds;
+    }
+
     private SimConfig copy(double sigmaFsDb, int cycles, int warmupCycles, int seeds) {
         return new SimConfig(
                 sfuCount, staPerSfu, mcs, totalTones80, binsPerSubblock, subblockCount,
-                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, fullRate80Bps,
+                cycles, warmupCycles, seeds, wifiCycleSeconds, ponCycleSeconds, ponUpstreamRateBps,
+                fullRate80Bps,
                 sigmaFsDb, rhoRru, rhoDru, druPenaltyDb, druOverheadRatio,
                 sigmoidSlopeDb, mcsThresholdDb, perRef, sigmaRefDb, weakThresholdDb, riskWeight,
                 commonFadingShare, csiErrorStdDb, rruDensityPenaltyDbPerExtraSta,

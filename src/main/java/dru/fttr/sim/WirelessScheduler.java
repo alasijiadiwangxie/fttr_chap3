@@ -235,7 +235,7 @@ public final class WirelessScheduler {
         double delayTargetMs = sta.priority == PriorityClass.VO ? 4.0
                 : sta.priority == PriorityClass.VI ? 8.0 : 80.0;
         double urgency = 1.0 + holDelayMs / delayTargetMs;
-        double priorityFactor = sta.priority.weight * sta.priority.weight;
+        double priorityFactor = sta.priority.darsPriorityFactor();
         double expectedPerBin = expected / Math.max(1.0, ResourceMask.equivBins(ruSize));
         return priorityFactor * expectedPerBin * Math.max(0.05, predictedPSucc)
                 * urgency * (1.0 + config.riskWeight * risk);

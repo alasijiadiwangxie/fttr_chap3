@@ -12,6 +12,8 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         CliOptions options = CliOptions.parse(args);
         SimConfig base = SimConfig.defaults()
+                .withSfuCount(options.sfuCount)
+                .withStaPerSfu(options.staPerSfu)
                 .withCycles(options.cycles, options.warmupCycles)
                 .withSeeds(options.seeds)
                 .withTrafficLoadScale(options.loadScale);
@@ -119,6 +121,8 @@ public final class Main {
         final int cycles;
         final int warmupCycles;
         final int seeds;
+        final int sfuCount;
+        final int staPerSfu;
         final double[] sigmaValues;
         final int[] staCounts;
         final int[] sfuCounts;
@@ -135,6 +139,8 @@ public final class Main {
                 int cycles,
                 int warmupCycles,
                 int seeds,
+                int sfuCount,
+                int staPerSfu,
                 double[] sigmaValues,
                 int[] staCounts,
                 int[] sfuCounts,
@@ -149,6 +155,8 @@ public final class Main {
             this.cycles = cycles;
             this.warmupCycles = warmupCycles;
             this.seeds = seeds;
+            this.sfuCount = sfuCount;
+            this.staPerSfu = staPerSfu;
             this.sigmaValues = sigmaValues;
             this.staCounts = staCounts;
             this.sfuCounts = sfuCounts;
@@ -166,6 +174,8 @@ public final class Main {
             int cycles = 10_000;
             int warmup = 1_000;
             int seeds = 20;
+            int sfuCount = 8;
+            int staPerSfu = 8;
             double[] sigma = {0, 2, 4, 6, 8, 10};
             int[] staCounts = {4, 8, 12, 16, 20, 24};
             int[] sfuCounts = {4, 8, 12, 16, 20, 24};
@@ -189,6 +199,12 @@ public final class Main {
                         break;
                     case "--seeds":
                         seeds = Integer.parseInt(args[++i]);
+                        break;
+                    case "--sfu-count":
+                        sfuCount = Integer.parseInt(args[++i]);
+                        break;
+                    case "--sta-per-sfu":
+                        staPerSfu = Integer.parseInt(args[++i]);
                         break;
                     case "--sigma":
                         sigma = parseSigma(args[++i]);
@@ -233,7 +249,7 @@ public final class Main {
                 }
             }
             return new CliOptions(
-                    output, cycles, warmup, seeds, sigma, staCounts, sfuCounts,
+                    output, cycles, warmup, seeds, sfuCount, staPerSfu, sigma, staCounts, sfuCounts,
                     staSigma, sfuSigma, sfuSta, loadScale, runFrequency, runSta, runSfu);
         }
 

@@ -68,8 +68,8 @@ ALGORITHM_FIGURES = (
     },
     {
         "filename": "frequency_mismatch_ratio.png",
-        "y_label": "PON pregrant mismatch ratio (%)",
-        "metric": lambda row: 100.0 * float(row["over_grant_ratio"]),
+        "y_label": "PON pre-grant mismatch ratio (%)",
+        "metric": lambda row: 100.0 * float(row["mismatch_ratio"]),
     },
 )
 
@@ -79,6 +79,15 @@ PRIORITY_DELAY_FIGURE = {
     "fields": {
         "VO": "vo_p99_delay_ms",
         "VI": "vi_p99_delay_ms",
+    },
+}
+
+PRIORITY_AVG_DELAY_FIGURE = {
+    "filename": "frequency_vo_vi_avg_delay.png",
+    "y_label": "Average E2E delay (ms)",
+    "fields": {
+        "VO": "vo_avg_delay_ms",
+        "VI": "vi_avg_delay_ms",
     },
 }
 
@@ -120,9 +129,18 @@ def main() -> None:
             smooth_dars=False,
         ))
 
-    delay_path = output_dir / str(PRIORITY_DELAY_FIGURE["filename"])
-    generated.append(plot_priority_delay_figure(rows, delay_path, args.dpi, smooth_dars=True))
-    generated.append(plot_priority_delay_figure(rows, raw_dars_path(delay_path), args.dpi, smooth_dars=False))
+    for figure in (PRIORITY_DELAY_FIGURE, PRIORITY_AVG_DELAY_FIGURE):
+        if not priority_fields_available(rows, figure):
+            continue
+        delay_path = output_dir / str(figure["filename"])
+        generated.append(plot_priority_delay_figure(rows, delay_path, args.dpi, smooth_dars=True, figure=figure))
+        generated.append(plot_priority_delay_figure(
+            rows,
+            raw_dars_path(delay_path),
+            args.dpi,
+            smooth_dars=False,
+            figure=figure,
+        ))
 
     for path in generated:
         print(path)
@@ -140,7 +158,7 @@ def configure_acp_style() -> None:
         "legend.fontsize": 6.4,
         "lines.linewidth": 1.35,
         "lines.markersize": 3.8,
-        "savefig.pad_inches": 0.02,
+        "savefig.pad_inches": 0.16,
     })
 
 
@@ -157,6 +175,13 @@ def resolve_frequency_csv(input_path: Path) -> Path:
 def read_rows(path: Path) -> list[Row]:
     with path.open("r", newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
+
+
+def priority_fields_available(rows: list[Row], figure: dict[str, object]) -> bool:
+    if not rows:
+        return False
+    fields = figure["fields"]
+    return all(str(field) in rows[0] for field in fields.values())  # type: ignore[union-attr]
 
 
 def raw_dars_path(path: Path) -> Path:
@@ -195,11 +220,16 @@ def plot_algorithm_figure(
     return output_path
 
 
-def plot_priority_delay_figure(rows: list[Row], output_path: Path, dpi: int, smooth_dars: bool) -> Path:
+def plot_priority_delay_figure(
+        rows: list[Row],
+        output_path: Path,
+        dpi: int,
+        smooth_dars: bool,
+        figure: dict[str, object]) -> Path:
     fig, ax = plt.subplots(figsize=(3.55, 2.55))
     ymax = 0.0
     xmax = 0.0
-    fields = PRIORITY_DELAY_FIGURE["fields"]
+    fields = figure["fields"]
 
     for priority, field in fields.items():  # type: ignore[union-attr]
         for algorithm in ("BENCHMARK", "CDRS"):
@@ -223,8 +253,8 @@ def plot_priority_delay_figure(rows: list[Row], output_path: Path, dpi: int, smo
                 "markerfacecolor": "white",
             })
 
-    finish_axes(ax, str(PRIORITY_DELAY_FIGURE["y_label"]), ymax, xmax)
-    ax.legend(
+    finish_axes(ax, str(figure["y_label"]), ymax, xmax)
+    legend = ax.legend(
         frameon=False,
         handlelength=LEGEND_HANDLE_LENGTH,
         ncol=2,
@@ -232,6 +262,7 @@ def plot_priority_delay_figure(rows: list[Row], output_path: Path, dpi: int, smo
         handletextpad=0.35,
         loc="upper left",
     )
+    bold_legend(legend)
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
     return output_path
@@ -265,8 +296,8 @@ def draw_line(ax: plt.Axes, x_values: list[float], y_values: list[float], style:
 
 
 def finish_axes(ax: plt.Axes, y_label: str, ymax: float, xmax: float) -> None:
-    ax.set_xlabel(FREQUENCY_X_LABEL)
-    ax.set_ylabel(y_label)
+    ax.set_xlabel(FREQUENCY_X_LABEL, fontweight="bold")
+    ax.set_ylabel(y_label, fontweight="bold")
     ax.set_ylim(bottom=0.0, top=y_axis_top(ymax))
     ax.set_xlim(0.0, frequency_axis_top(xmax) + 0.5)
     ax.set_xticks(frequency_ticks(xmax))
@@ -275,7 +306,16 @@ def finish_axes(ax: plt.Axes, y_label: str, ymax: float, xmax: float) -> None:
     ax.grid(True, which="minor", linestyle=":", linewidth=0.35, color="#e0e0e0")
     ax.tick_params(direction="in", length=3.0, width=0.65)
     ax.tick_params(which="minor", direction="in", length=1.7, width=0.45)
-    ax.legend(frameon=False, handlelength=LEGEND_HANDLE_LENGTH)
+    for tick_label in ax.get_xticklabels() + ax.get_yticklabels():
+        tick_label.set_fontweight("bold")
+    bold_legend(ax.legend(frameon=False, handlelength=LEGEND_HANDLE_LENGTH))
+
+
+def bold_legend(legend) -> None:
+    if legend is None:
+        return
+    for text in legend.get_texts():
+        text.set_fontweight("bold")
 
 
 def frequency_axis_top(xmax: float) -> int:

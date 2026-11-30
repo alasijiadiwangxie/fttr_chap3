@@ -10,7 +10,7 @@ import java.util.Random;
 import java.util.stream.Stream;
 
 public final class TestRunner {
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws Exception {
         testFadingNormalization();
         testAlgorithmSetContainsOnlyBenchmarkAndCdrs();
         testChannelSnapshotHas36BinsAndReportedActualMismatch();
@@ -19,8 +19,11 @@ public final class TestRunner {
         testResourceRulesIncludeRru996AndDru26WithoutDru996();
         testOverheadOnlyAppliesToDru();
         testDefaultParametersUseCredibleDruCalibration();
+        testDefaultPonBandwidthPoolUsesTenGigabitRate();
+        testDarsPriorityFactorsUseModerateLinearWeights();
         testDruPowerGainIsBoundedForModerateAdvantage();
         testTrafficLoadScaleCanDisableGeneratedTraffic();
+        testPriorityOfferedRatesMatchTargetTrafficModel();
         testModeSwitchMarginRequiresClearDruAdvantage();
         testRruEffectiveSinrUsesAssignedMask();
         testRruActualReliabilityHasStaDensityPenalty();
@@ -31,15 +34,18 @@ public final class TestRunner {
         testDruAwareSchedulerSelectsOneModePerWifiCycle();
         testCdrsUsesFineGrainedRuForVoBacklog();
         testCdrsCanScheduleLongWaitingLowerPriorityByUtility();
-        testLowSigmaCdrsKeepsViTailAboveVoTail();
+        testLowSigmaCdrsKeepsVoViDelayLowWithLinearPriority();
         testExpectedServedBitsDoesNotExceedCompletablePacketBits();
         testWirelessSchedulerUsesActualSinrForTransmission();
         testMetricAggregationSeparatesOverAndUnderGrant();
-        testOpticalBacklogWaitsForGrant();
+        testBenchmarkPregrantUsesTheoreticalScheduledBits();
+        testPonBudgetPrioritizesVoBeforeViWithTenGigabitPool();
+        testPonPregrantServesPredictedArrivalsForBothAlgorithms();
         testOpticalGrantCreditCarriesAcrossCycles();
         testStaConsumeBitsDoesNotPartiallyConsumePackets();
         testLoadMetricsAggregation();
         testConfigCanSweepStaCount();
+        testFrequencyCliCanIncreaseStaPerSfuWithoutLoadScale();
         testSummaryAggregation();
         testResultsWriterEmitsOnlyCsv();
         System.out.println("All TestRunner checks passed");
@@ -136,6 +142,23 @@ public final class TestRunner {
                 "Benchmark RRU density penalty is credible but not excessive");
     }
 
+    private static void testDefaultPonBandwidthPoolUsesTenGigabitRate() {
+        SimConfig config = SimConfig.defaults();
+        assertNear(10_000_000_000.0, config.ponUpstreamRateBps, 1e-9,
+                "PON upstream bandwidth pool should use XGS-PON 10G rate");
+        assertNear(10_000_000.0, config.ponBudgetBitsPerWifiCycle(), 1e-9,
+                "one 1 ms Wi-Fi scheduling cycle should expose 10 Mbit of PON budget");
+    }
+
+    private static void testDarsPriorityFactorsUseModerateLinearWeights() {
+        assertNear(6.0, PriorityClass.VO.darsPriorityFactor(), 1e-12, "VO DARS priority factor");
+        assertNear(3.0, PriorityClass.VI.darsPriorityFactor(), 1e-12, "VI DARS priority factor");
+        assertNear(1.6, PriorityClass.BE.darsPriorityFactor(), 1e-12, "BE DARS priority factor");
+        assertNear(1.0, PriorityClass.BK.darsPriorityFactor(), 1e-12, "BK DARS priority factor");
+        assertNear(2.0, PriorityClass.VO.darsPriorityFactor() / PriorityClass.VI.darsPriorityFactor(),
+                1e-12, "DARS should give VO a clearer priority over VI");
+    }
+
     private static void testModeSwitchMarginRequiresClearDruAdvantage() {
         SimConfig config = SimConfig.defaults();
         assertNear(0.06, config.modeSwitchMarginRatio, 1e-12,
@@ -158,6 +181,13 @@ public final class TestRunner {
 
         assertNear(0.0, state.totalQueueBits(), 1e-9,
                 "zero traffic load scale should disable generated packet arrivals");
+    }
+
+    private static void testPriorityOfferedRatesMatchTargetTrafficModel() {
+        assertNear(15_000_000.0, PriorityClass.VO.offeredRateBps, 1e-9, "VO offered rate");
+        assertNear(20_000_000.0, PriorityClass.VI.offeredRateBps, 1e-9, "VI offered rate");
+        assertNear(20_000_000.0, PriorityClass.BE.offeredRateBps, 1e-9, "BE offered rate");
+        assertNear(15_000_000.0, PriorityClass.BK.offeredRateBps, 1e-9, "BK offered rate");
     }
 
     private static void testRruEffectiveSinrUsesAssignedMask() {
@@ -312,12 +342,14 @@ public final class TestRunner {
                 "CDRS utility should allow long-waiting BE backlog to compete with fresh VO/VI backlog");
     }
 
-    private static void testLowSigmaCdrsKeepsViTailAboveVoTail() {
+    private static void testLowSigmaCdrsKeepsVoViDelayLowWithLinearPriority() {
         SimConfig config = SimConfig.defaults().withSigmaFsDb(2.0).withCycles(400, 40);
         MetricsSnapshot snapshot = new Simulator(config).run(AlgorithmType.CDRS, 1);
 
-        assertTrue(snapshot.viP99DelayMs >= snapshot.voP99DelayMs + config.wifiCycleSeconds * 1000.0,
-                "low-sigma CDRS should keep VI tail delay at least one cycle above VO");
+        assertTrue(snapshot.voAverageDelayMs <= 5.0, "low-sigma CDRS should keep VO average delay low");
+        assertTrue(snapshot.viAverageDelayMs <= 15.0, "low-sigma CDRS should keep VI average delay low");
+        assertTrue(snapshot.viP99DelayMs <= snapshot.voP99DelayMs + 2.0 * config.wifiCycleSeconds * 1000.0,
+                "linear DARS priority should not strongly suppress VI tail delay");
     }
 
     private static void testExpectedServedBitsDoesNotExceedCompletablePacketBits() {
@@ -372,12 +404,29 @@ public final class TestRunner {
         assertNear(40.0 / 150.0, snapshot.underGrantRatio, 1e-9, "under grant");
     }
 
+    private static void testBenchmarkPregrantUsesTheoreticalScheduledBits() {
+        SimConfig config = SimConfig.defaults()
+                .withSigmaFsDb(8.0)
+                .withCycles(80, 10)
+                .withStaPerSfu(16)
+                .withTrafficLoadScale(2.0);
+        MetricsSnapshot snapshot = new Simulator(config).run(AlgorithmType.BENCHMARK, 1);
+        assertTrue(snapshot.overGrantRatio > 0.05,
+                "Benchmark pregrant should over-estimate arrivals when theoretical scheduled bits fail wirelessly");
+        assertNear(0.0, snapshot.underGrantRatio, 1e-9,
+                "theoretical Benchmark pregrant should not under-grant successful Wi-Fi arrivals");
+    }
+
     @SuppressWarnings("unchecked")
-    private static void testOpticalBacklogWaitsForGrant() {
+    private static void testPonBudgetPrioritizesVoBeforeViWithTenGigabitPool() {
         SimConfig config = SimConfig.defaults().withCycles(10, 1);
         SimulationState state = SimulationState.create(config, new Random(21));
-        Sfu sfu = state.sfu(0);
-        sfu.backlog(PriorityClass.VO).add(new Packet(PriorityClass.VO, 1, PriorityClass.VO.packetBits()));
+        Sfu sfu0 = state.sfu(0);
+        Sfu sfu1 = state.sfu(1);
+        for (int i = 0; i < 1562; i++) {
+            sfu0.backlog(PriorityClass.VO).add(new Packet(PriorityClass.VO, 1, PriorityClass.VO.packetBits()));
+        }
+        sfu1.backlog(PriorityClass.VI).add(new Packet(PriorityClass.VI, 1, PriorityClass.VI.packetBits()));
 
         java.util.ArrayDeque<Packet>[][] arrivals =
                 new java.util.ArrayDeque[config.sfuCount][PriorityClass.values().length];
@@ -389,17 +438,49 @@ public final class TestRunner {
 
         double[][] zeroGrant = new double[config.sfuCount][PriorityClass.values().length];
         MetricsCollector metrics = new MetricsCollector(config);
-        new OpticalAllocator(config).serve(state, zeroGrant, arrivals, 2, metrics);
+        new OpticalAllocator(config).serve(state, zeroGrant, arrivals, AlgorithmType.BENCHMARK, 2, metrics);
 
-        assertEquals(PriorityClass.VO.packetBits(), sfu.backlogBits(PriorityClass.VO),
-                "PON backlog must not be served when no grant is available");
-        assertNear(0.0, metrics.snapshot(AlgorithmType.BENCHMARK, 8.0, 1).voP99DelayMs, 1e-9,
-                "ungranted backlog is not delivered");
+        assertEquals(0, sfu0.backlogBits(PriorityClass.VO),
+                "10G PON pool should serve high-priority VO backlog first");
+        assertEquals(PriorityClass.VI.packetBits(), sfu1.backlogBits(PriorityClass.VI),
+                "VI backlog should wait when VO consumes the 10G cycle budget");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testPonPregrantServesPredictedArrivalsForBothAlgorithms() {
+        SimConfig config = SimConfig.defaults().withCycles(10, 1);
+        double[][] pregrant = new double[config.sfuCount][PriorityClass.values().length];
+        pregrant[0][PriorityClass.VO.index()] = PriorityClass.VO.packetBits();
+
+        SimulationState cdrsState = SimulationState.create(config, new Random(25));
+        java.util.ArrayDeque<Packet>[][] cdrsArrivals = newArrivalArrayForTest(config);
+        cdrsArrivals[0][PriorityClass.VO.index()].add(
+                new Packet(PriorityClass.VO, 1, PriorityClass.VO.packetBits()));
+        MetricsCollector cdrsMetrics = new MetricsCollector(config);
+        new OpticalAllocator(config).serve(cdrsState, pregrant, cdrsArrivals, AlgorithmType.CDRS, 2, cdrsMetrics);
+        assertEquals(0, cdrsState.sfu(0).backlogBits(PriorityClass.VO),
+                "DARS DBA should use Wi-Fi prediction to transmit newly arrived VO immediately");
+        assertNear(1.0, cdrsMetrics.snapshot(AlgorithmType.CDRS, 0.0, 1).voAverageDelayMs, 1e-9,
+                "predicted arrival should be delivered in the current PON cycle");
+
+        SimulationState benchmarkState = SimulationState.create(config, new Random(25));
+        java.util.ArrayDeque<Packet>[][] benchmarkArrivals = newArrivalArrayForTest(config);
+        benchmarkArrivals[0][PriorityClass.VO.index()].add(
+                new Packet(PriorityClass.VO, 1, PriorityClass.VO.packetBits()));
+        MetricsCollector benchmarkMetrics = new MetricsCollector(config);
+        new OpticalAllocator(config).serve(
+                benchmarkState, pregrant, benchmarkArrivals, AlgorithmType.BENCHMARK, 2, benchmarkMetrics);
+        assertEquals(0, benchmarkState.sfu(0).backlogBits(PriorityClass.VO),
+                "Benchmark DBA should also use its theoretical Wi-Fi schedule as PON pregrant");
+        assertNear(1.0, benchmarkMetrics.snapshot(AlgorithmType.BENCHMARK, 0.0, 1).voAverageDelayMs, 1e-9,
+                "Benchmark pregrant should deliver successful predicted arrivals in the current PON cycle");
     }
 
     @SuppressWarnings("unchecked")
     private static void testOpticalGrantCreditCarriesAcrossCycles() {
-        SimConfig config = SimConfig.defaults().withCycles(10, 1);
+        SimConfig base = SimConfig.defaults().withCycles(10, 1);
+        SimConfig config = base.withPonUpstreamRateBps(
+                (PriorityClass.VO.packetBits() / 2.0) / base.wifiCycleSeconds);
         SimulationState state = SimulationState.create(config, new Random(28));
         Sfu sfu = state.sfu(0);
         sfu.backlog(PriorityClass.VO).add(new Packet(PriorityClass.VO, 1, PriorityClass.VO.packetBits()));
@@ -415,14 +496,25 @@ public final class TestRunner {
         OpticalAllocator allocator = new OpticalAllocator(config);
         MetricsCollector metrics = new MetricsCollector(config);
         double[][] grant = new double[config.sfuCount][PriorityClass.values().length];
-        grant[0][PriorityClass.VO.index()] = PriorityClass.VO.packetBits() / 2.0;
-        allocator.serve(state, grant, arrivals, 2, metrics);
+        allocator.serve(state, grant, arrivals, AlgorithmType.BENCHMARK, 2, metrics);
         assertEquals(PriorityClass.VO.packetBits(), sfu.backlogBits(PriorityClass.VO),
-                "half-packet grant should wait as credit");
+                "half-packet PON budget should wait as credit");
 
-        allocator.serve(state, grant, arrivals, 3, metrics);
+        allocator.serve(state, grant, arrivals, AlgorithmType.BENCHMARK, 3, metrics);
         assertEquals(0, sfu.backlogBits(PriorityClass.VO),
-                "two half-packet grants should accumulate enough credit to serve one packet");
+                "two half-packet PON budgets should accumulate enough credit to serve one packet");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.ArrayDeque<Packet>[][] newArrivalArrayForTest(SimConfig config) {
+        java.util.ArrayDeque<Packet>[][] arrivals =
+                new java.util.ArrayDeque[config.sfuCount][PriorityClass.values().length];
+        for (int s = 0; s < config.sfuCount; s++) {
+            for (PriorityClass priority : PriorityClass.values()) {
+                arrivals[s][priority.index()] = new java.util.ArrayDeque<>();
+            }
+        }
+        return arrivals;
     }
 
     private static void testStaConsumeBitsDoesNotPartiallyConsumePackets() {
@@ -451,6 +543,26 @@ public final class TestRunner {
         assertEquals(12, config.staPerSfu, "STA-per-SFU sweep config");
         MetricsSnapshot snapshot = new Simulator(config.withCycles(2, 1)).run(AlgorithmType.BENCHMARK, 1);
         assertEquals(12, snapshot.staPerSfu, "snapshot carries STA-per-SFU value");
+    }
+
+    private static void testFrequencyCliCanIncreaseStaPerSfuWithoutLoadScale() throws Exception {
+        Path root = Paths.get("target", "test-output", "frequency-topology-load");
+        deleteTree(root);
+
+        Main.main(new String[] {
+                "--experiment", "frequency",
+                "--cycles", "2",
+                "--warmup", "1",
+                "--seeds", "1",
+                "--sigma", "0",
+                "--sfu-count", "10",
+                "--sta-per-sfu", "16",
+                "--out", root.toString()
+        });
+
+        String summary = Files.readString(root.resolve("summary_results.csv"));
+        assertTrue(summary.contains("BENCHMARK,0.000,10,16,1,"),
+                "frequency CLI should use increased SFU and STA-per-SFU with default load scale");
     }
 
     private static void testSummaryAggregation() {

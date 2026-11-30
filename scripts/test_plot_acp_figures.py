@@ -47,13 +47,27 @@ def main() -> None:
     labels = {figure["y_label"] for figure in module.ALGORITHM_FIGURES}
     assert labels == {
         "Wireless retransmission ratio (%)",
-        "PON pregrant mismatch ratio (%)",
+        "PON pre-grant mismatch ratio (%)",
     }
+    mismatch_figure = next(
+        figure for figure in module.ALGORITHM_FIGURES
+        if figure["filename"] == "frequency_mismatch_ratio.png"
+    )
+    assert mismatch_figure["metric"]({
+        "mismatch_ratio": "0.25",
+        "over_grant_ratio": "0.04",
+    }) == 25.0
     assert module.PRIORITY_DELAY_FIGURE["filename"] == "frequency_vo_vi_p99_delay.png"
     assert module.PRIORITY_DELAY_FIGURE["y_label"] == "99th-percentile E2E delay (ms)"
     assert module.PRIORITY_DELAY_FIGURE["fields"] == {
         "VO": "vo_p99_delay_ms",
         "VI": "vi_p99_delay_ms",
+    }
+    assert module.PRIORITY_AVG_DELAY_FIGURE["filename"] == "frequency_vo_vi_avg_delay.png"
+    assert module.PRIORITY_AVG_DELAY_FIGURE["y_label"] == "Average E2E delay (ms)"
+    assert module.PRIORITY_AVG_DELAY_FIGURE["fields"] == {
+        "VO": "vo_avg_delay_ms",
+        "VI": "vi_avg_delay_ms",
     }
 
     smoothed = module.smooth_frequency_dars_curve([2.02, 1.18, 0.65, 0.76, 0.89])

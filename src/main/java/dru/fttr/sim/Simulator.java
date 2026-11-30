@@ -36,7 +36,7 @@ public final class Simulator {
                             includeCycle);
                 }
             }
-            opticalAllocator.serve(state, cycleData.pregrantNewBits, pendingPackets, cycle, metrics);
+            opticalAllocator.serve(state, cycleData.pregrantNewBits, pendingPackets, algorithm, cycle, metrics);
             pendingPackets = newArrivalArray();
 
             TrafficGenerator.generateForCycle(state, config, trafficRandom, cycle);
