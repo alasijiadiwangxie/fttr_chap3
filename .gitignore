@@ -1,3 +1,11 @@
+# 构建、试跑与本地历史输出
 /.venv/
 /target/
 /tmp/
+/output/
+/.codex-tmp/
+/results/chap3_shdars/
+__pycache__/
+*.pyc
+*.class
+*.log

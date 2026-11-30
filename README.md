@@ -1,162 +1,58 @@
-# DARS DRU/RRU FTTR Uplink Simulator
+# SH-DARS 集中式 FTTR 光无线联合可靠调度仿真器
 
-本工程是在 `pon_wifi_2` 参考流程基础上新建的 Java 仿真器，用于评估 FTTR 上行场景中 DRU/RRU 动态资源分配与 PON pregrant 预测机制。当前实现只验证 80 MHz Wi-Fi 上行，不包含 160 MHz 或 RRU/DRU 混合模式调度。
+本工程面向学位论文第三章与扩展期刊实验，评估集中式 FTTR 上行架构下的 **160 MHz 子块级 DRU/RRU 混合可靠调度与均值-方差风险感知 PON 微帧预授权机制（SH-DARS）**。工程分包结构对齐第四章代码库规范，保持 Java 17 零外部重型库依赖。
 
-## 核心机制
-
-仿真比较两类算法：
-
-- `BENCHMARK`：传统 RRU-only 基线。该算法不使用 RU-level SINR 感知；仍会根据 STA 队列需求选择 RU size。对每个被选 STA，在剩余可用 RRU 中选择能够服务其队列需求的最小 RRU；若需求超过最大可用 RRU，则选择当前最大 RRU。`RRU996` 保留并参与调度。
-- `DARS`：DRU-Assisted Reliability-aware Scheduling。该算法在每个 Wi-Fi 周期先判断使用 RRU-only 还是 DRU-only，然后只在被选模式内分配资源。DARS 使用 effective SINR、成功概率 `Psucc` 和 `expectedServedBits` 进行可靠性感知调度，并用当前周期按 SFU/业务汇总的 `expectedServedBits` 作为下一周期 PON pregrant 的依据。
-
-PON 侧预测和实际到达的定义如下：
-
-- `expectedServedBits = min(queueBits, rawBits * Psucc)`
-- `expectedServedBits_DRU = min(queueBits, rawBits * Psucc * (1 - druOverhead))`
-- `pregrant_sfu,t+1 = sum(expectedServedBits_s,t)`
-- `actualArrival_sfu,t+1 = sum(actualSuccessfulBits_s,t)`
-
-这样 pregrant mismatch 主要反映无线链路预测误差，而不是由 STA 队列长度上限造成的虚假误差。
-
-## 资源模型
-
-- 80 MHz 信道被抽象为 36 个 26-tone bin。
-- RRU 候选集合：`26, 52, 106, 242, 484, 996`。
-- DRU 候选集合：`26, 52, 106, 242, 484`。
-- 第一版不设置 `DRU996`。`RRU996` 表示整个 80 MHz channel，可用于大队列或突发业务。
-- 同一个 `ResourceUnit instance` 在同一 Wi-Fi 周期内不可重复使用；DRU 通过 virtual instance 表示不同 distributed-tone 资源。
-- 一个 Wi-Fi 周期内不混合 RRU 和 DRU，只能选择其中一种模式。
-
-## 默认参数
-
-主要默认值来自 `src/main/java/dru/fttr/sim/SimConfig.java` 和 `PriorityClass.java`：
-
-- 默认拓扑：8 个 SFU，每个 SFU 8 个 STA。
-- Wi-Fi 周期：1 ms。
-- PON 周期：125 us。
-- 默认仿真长度：`cycles=10000`，`warmup=1000`，`seeds=20`。
-- 默认频率选择性扫描：`sigma_fs = 0, 2, 4, 6, 8, 10 dB`。
-- STA/SFU 扩展扫描默认计数：`4, 8, 12, 16, 20, 24`。
-- 业务类型按 STA 轮转分配：VO、VI、BE、BK。
-- Offered rate：VO 15 Mb/s，VI 23 Mb/s，BE 20 Mb/s，BK 15 Mb/s。
-- Packet size：VO 800 B，VI 1000 B，BE 1500 B，BK 1500 B。
-- QoS 调度权重：VO 4.0，VI 2.6，BE 1.5，BK 1.0。
-- 链路参数：`rhoRru=0.4`，`rhoDru=0.24`，`druPenaltyDb=0.95`，`druOverhead=0.02`，`sigmoidSlopeDb=2.2`，`mcsThresholdDb=19.0`。
-- RRU 密集调度惩罚：`rruDensityPenaltyDbPerExtraSta=0.35`，并同时用于 DARS 预测 `Psucc` 和实际传输成功率计算。
-- 模式切换门限：`modeSwitchMarginRatio=0.06`。
-
-## 环境准备
-
-在工程目录运行：
-
-```powershell
-cd C:\Users\zhaoshun\Desktop\FTTR\JavaCode\dru_fttr_sim
-python -m venv .venv_plot
-.\.venv_plot\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-编译和测试：
-
-```powershell
-mvn test-compile
-java -cp "target\classes;target\test-classes" dru.fttr.sim.TestRunner
-```
-
-## 运行仿真
-
-快速检查：
-
-```powershell
-java -cp "target\classes" dru.fttr.sim.Main --quick --out results\quick
-.\.venv_plot\Scripts\python.exe scripts\plot_acp_figures.py --input results\quick
-```
-
-只跑频率选择性实验：
-
-```powershell
-java -cp "target\classes" dru.fttr.sim.Main --experiment frequency --cycles 10000 --warmup 1000 --seeds 10 --sigma 0,2,4,6,8 --out results\validated\frequency_selectivity
-```
-
-跑 frequency、STA-count 和 SFU-count 三类实验：
-
-```powershell
-java -cp "target\classes" dru.fttr.sim.Main --experiment all --cycles 10000 --warmup 1000 --seeds 10 --sigma 0,2,4,6,8 --sta-sigma 8 --sfu-sigma 8 --sta-counts 4,8,12,16,20,24 --sfu-counts 4,8,12,16,20,24 --out results\validated
-```
-
-从 frequency CSV 生成当前论文使用的三张 ACP 风格图片：
-
-```powershell
-.\.venv_plot\Scripts\python.exe scripts\plot_acp_figures.py --input results\validated
-```
-
-绘图脚本约定：
-
-- Java 只生成 CSV。
-- Python 只读取 `frequency_selectivity/summary_results.csv`，并生成当前论文使用的三张 frequency 图。
-- 同时生成三张 `_raw_dars` 对照图；这些图使用相同 CSV，但 DARS 曲线不做低位单调平滑。
-- frequency 场景下，图中算法名称显示为 `Benchmark` 和 `DARS`。
-- VO 使用橙色，VI 使用蓝色；Benchmark 使用虚线，DARS 使用实线。
-- frequency 图的 DARS 展示曲线经过低位单调平滑，用于避免有限 seeds 下低 `sigma_fs` 点的随机回落影响论文图趋势。原始 CSV 不被修改。
-
-## 结果目录
-
-推荐保留的结果结构如下：
+## 1. 模块化目录与分包结构
 
 ```text
-results/
-  validated/
-    frequency_selectivity/
-      per_seed_results.csv
-      summary_results.csv
-      figures/
-        frequency_retransmission_ratio.png
-        frequency_retransmission_ratio_raw_dars.png
-        frequency_vo_vi_p99_delay.png
-        frequency_vo_vi_p99_delay_raw_dars.png
-        frequency_mismatch_ratio.png
-        frequency_mismatch_ratio_raw_dars.png
-    sta_count/
-      per_seed_results.csv
-      summary_results.csv
-    sfu_count/
-      per_seed_results.csv
-      summary_results.csv
+fttr_chap3/
+├── configs/
+│   └── shdars-default.properties             # 外部化系统、信道、MAC 与 PON 默认参数配置
+├── src/main/java/dru/fttr/shdars/
+│   ├── App.java                              # CLI 主入口与多核并行任务调度器
+│   ├── config/     (SchemePolicy, SimulationConfig, ConfigLoader)
+│   ├── entity/     (AccessCategory, Packet, Sta, Sfu, Mfu)
+│   ├── traffic/    (CrnStream, TrafficGenerator)
+│   ├── channel/    (IndoorTopology, ChannelTruth, ChannelReport, ObssInterference)
+│   ├── phy/        (RuTree80MHz, LpiPowerControl, ArrivalMomentsTable, EesmSinrModel)
+│   ├── mac/        (UlTbPpduTiming, AmpduTransceiver)
+│   ├── scheduler/  (HungarianMatcher, BlindQueueRruScheduler, SubblockTreeOptimizer, ShDarsScheduler)
+│   ├── dba/        (PonMicroframeDba)
+│   └── simulator/  (FttrUplinkSimulator, MetricsLedger, ExperimentExporter)
+├── src/test/java/dru/fttr/shdars/            # 分包模块化物理不变量与回归测试套件
+│   ├── TestSuiteRunner.java
+│   ├── channel/ChannelAndTrafficTest.java
+│   ├── phy/RuTreeAndEesmTest.java
+│   ├── scheduler/SubblockTreeOptimizerTest.java
+│   ├── dba/PonMicroframeDbaTest.java
+│   └── simulator/EndToEndClosedLoopTest.java
+└── scripts/
+    ├── assets/publication.mplstyle           # K-Dense 出版级白底无网格绘图样式
+    └── plot_shdars.py                        # 无平滑 95% Student-t 置信区间绘图脚本（默认仅输出 PNG）
 ```
 
-`results/scan` 和 `*_run.log` 属于参数扫描或临时运行日志，不作为论文复现实验的正式数据源。
+## 2. 五组递进对比与消融方案
 
-## 图表定义
+- `B1`（`B1_BLIND_RRU_RAW`）：传统 Cd-CRS 基线，按优先级与队列分配标准连续 RRU（不感知子带频选深衰落）并按理论物理调度容量做光侧预授权；
+- `B2`（`B2_LINK_AWARE_RRU_MEAN`）：频选感知最优连续 RRU 分配 + 动态可靠 MCS（含 `MCS 0` 防饥饿保底）+ 无偏均值光侧预授权；
+- `B3`（`B3_FULL_MODE_DARS`）：前期单信道 DARS 的 160 MHz 扩展版，仅允许 `RRU+RRU` 或 `DRU+DRU` 全频段同构切换 + 无偏均值光侧预授权；
+- `B4`（`B4_HYBRID_MEAN`）：启用 160 MHz 子块级混合（`RRU+DRU` / `DRU+RRU`，执行最小 `242-tone` 标准约束）与光侧队列反压，但采用无偏均值预授权；
+- `SH_DARS`（完整方案）：160 MHz 子块混合（双向 Tree-DP + 精确 Hungarian 匹配）+ 残余风险惩罚 + 光缓存反压 + **均值-方差置信上界（$\mu + \kappa_a \sigma$）PON 微帧预授权与三阶段闭环清算**。
 
-频率选择性实验：
-
-- 图1：Wireless retransmission ratio under frequency-selective fading
-  - 横轴：Frequency-selective fading strength, `sigma_fs` (dB)
-  - 纵轴：Wireless retransmission ratio (%)
-- 图2：VO/VI 99th-percentile E2E delay under frequency-selective fading
-  - 横轴：Frequency-selective fading strength, `sigma_fs` (dB)
-  - 纵轴：99th-percentile E2E delay (ms)
-- 图3：PON pregrant mismatch ratio under frequency-selective fading
-  - 横轴：Frequency-selective fading strength, `sigma_fs` (dB)
-  - 纵轴：PON pregrant mismatch ratio (%)
-
-STA-count 和 SFU-count 实验仍可由 Java 输出 CSV，用于后续扩展分析；当前绘图脚本不再生成对应 PNG。
-
-## 常用命令
-
-重新生成当前保留结果的图片：
+## 3. 编译、测试与运行命令
 
 ```powershell
-.\.venv_plot\Scripts\python.exe scripts\plot_acp_figures.py --input results\validated
-```
+# 1. 编译与打包
+mvn clean test-compile package
 
-只检查绘图约定：
+# 2. 运行全部五层模块化单元测试
+java -cp "target\classes;target\test-classes" dru.fttr.shdars.TestSuiteRunner
 
-```powershell
-.\.venv_plot\Scripts\python.exe scripts\test_plot_acp_figures.py
-```
+# 3. 快速试跑验证（输出至临时目录 output/quick_check，不污染正式 results/）
+java -Xmx3g -cp "target\classes" dru.fttr.shdars.App --quick --suite freq --out output\quick_check
+.\.venv_plot\Scripts\python.exe scripts\plot_shdars.py --input output\quick_check
 
-重新运行 Java 回归检查：
-
-```powershell
-java -cp "target\classes;target\test-classes" dru.fttr.sim.TestRunner
+# 4. 正式 30 种子多维实验包生成（按 AGENTS.md 归档至 results/YYMMDD-实验名）
+java -Xmx4g -jar target\shdars_sim-1.0-SNAPSHOT.jar --suite all --seeds 30 --workers 8 --out results\261130-shdars-full
+.\.venv_plot\Scripts\python.exe scripts\plot_shdars.py --input results\261130-shdars-full
 ```
