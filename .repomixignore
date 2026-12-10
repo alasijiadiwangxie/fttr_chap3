@@ -1,0 +1,20 @@
+# 排除数据、日志与文档大文件
+*.csv
+*.json
+*.log
+*.txt
+*.md
+
+# 排除常见锁文件与编译/缓存目录
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+build/
+dist/
+target/
+out/
+data/
+
+# 排除测试代码与历史实验/绘图脚本
+src/test/
+tools/

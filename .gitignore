@@ -1,5 +1,6 @@
 # 构建、试跑与本地历史输出
 /.venv/
+/.venv_plot/
 /target/
 /tmp/
 /output/
@@ -9,3 +10,10 @@ __pycache__/
 *.pyc
 *.class
 *.log
+
+# 本地编辑器配置
+.idea/
+*.iml
+.settings/
+.classpath
+.project

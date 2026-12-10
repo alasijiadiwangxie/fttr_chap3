@@ -28,9 +28,9 @@ public final class App {
                     Options:
                       --config FILE           Base .properties file (default: configs/shdars-default.properties if present)
                       --suite NAME            all | freq | csi_obss | edge_psd | scale_pon | ablation
-                      --quick                 1200 cycles, 200 warmup, 5 seeds -> output/quick_check
+                      --quick                 1200 cycles, 200 warmup, 5 seeds (default output: .codex-tmp/shdars-quick)
                       --cycles N --warmup N --seeds N --workers N
-                      --out DIR               Experiment root directory (CSV written to <DIR>/csv/)
+                      --out DIR               Experiment root directory (default: .codex-tmp/shdars-run; CSV in <DIR>/csv/)
                     """);
             return;
         }
@@ -90,7 +90,7 @@ public final class App {
         int warmup = -1;
         int seeds = 30;
         int workers = Math.min(8, Runtime.getRuntime().availableProcessors());
-        Path outDir = Path.of("output", "shdars_run");
+        Path outDir = Path.of(".codex-tmp", "shdars-run");
 
         static CliOptions parse(String[] args) {
             CliOptions o = new CliOptions();
@@ -99,7 +99,7 @@ public final class App {
                 o.cycles = 1_200;
                 o.warmup = 200;
                 o.seeds = 5;
-                o.outDir = Path.of("output", "quick_check");
+                o.outDir = Path.of(".codex-tmp", "shdars-quick");
             }
             for (int i = 0; i < args.length; i++) {
                 String arg = args[i];

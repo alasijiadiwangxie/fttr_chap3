@@ -1,11 +1,13 @@
 # SH-DARS 集中式 FTTR 光无线联合可靠调度仿真器
 
-本工程面向学位论文第三章与扩展期刊实验，评估集中式 FTTR 上行架构下的 **160 MHz 子块级 DRU/RRU 混合可靠调度与均值-方差风险感知 PON 微帧预授权机制（SH-DARS）**。工程分包结构对齐第四章代码库规范，保持 Java 17 零外部重型库依赖。
+本工程面向学位论文第三章与扩展期刊实验，评估集中式 FTTR 上行架构下的 **160 MHz 子块级 DRU/RRU 混合可靠调度与均值-方差风险感知 PON 微帧预授权机制（SH-DARS）**。项目采用与第四章一致的 Maven 目录分层，仿真器基于 Java 17。
 
 ## 1. 模块化目录与分包结构
 
 ```text
 fttr_chap3/
+├── assets/
+│   └── publication.mplstyle                  # FTTR 课题组绘图样式
 ├── configs/
 │   └── shdars-default.properties             # 外部化系统、信道、MAC 与 PON 默认参数配置
 ├── src/main/java/dru/fttr/shdars/
@@ -26,9 +28,11 @@ fttr_chap3/
 │   ├── scheduler/SubblockTreeOptimizerTest.java
 │   ├── dba/PonMicroframeDbaTest.java
 │   └── simulator/EndToEndClosedLoopTest.java
-└── scripts/
-    ├── assets/publication.mplstyle           # K-Dense 出版级白底无网格绘图样式
-    └── plot_shdars.py                        # 无平滑 95% Student-t 置信区间绘图脚本（默认仅输出 PNG）
+├── tools/
+│   └── plot_shdars.py                        # 按指标输出独立 PNG，SVG 可选
+├── results/                                 # YYMMDD-实验名/{csv,figure} 与实验报告
+├── target/                                  # Maven 构建产物
+└── .codex-tmp/                              # 试跑与任务临时产物
 ```
 
 ## 2. 五组递进对比与消融方案
@@ -41,18 +45,26 @@ fttr_chap3/
 
 ## 3. 编译、测试与运行命令
 
-```powershell
-# 1. 编译与打包
-mvn clean test-compile package
+在仓库根目录执行以下命令。构建使用 JDK 17 或以上及 Maven。绘图使用可导入 Matplotlib 的 Python，以及默认位于 `~/.codex/skills/fttr_plot` 的 `fttr_plot` 技能。技能位于其他位置时，通过 `--skill-dir` 指定目录。
 
-# 2. 运行全部五层模块化单元测试
+```powershell
+# 编译与打包
+mvn package
+
+# 运行五组模块化测试
 java -cp "target\classes;target\test-classes" dru.fttr.shdars.TestSuiteRunner
 
-# 3. 快速试跑验证（输出至临时目录 output/quick_check，不污染正式 results/）
-java -Xmx3g -cp "target\classes" dru.fttr.shdars.App --quick --suite freq --out output\quick_check
-.\.venv_plot\Scripts\python.exe scripts\plot_shdars.py --input output\quick_check
+# 快速试跑
+$quickRun = Join-Path .codex-tmp ("shdars-quick-" + [guid]::NewGuid().ToString("N"))
+java -Xmx3g -jar target\shdars_sim-1.0-SNAPSHOT.jar --quick --suite freq --out $quickRun
+python -B tools/plot_shdars.py --input $quickRun
 
-# 4. 正式 30 种子多维实验包生成（按 AGENTS.md 归档至 results/YYMMDD-实验名）
-java -Xmx4g -jar target\shdars_sim-1.0-SNAPSHOT.jar --suite all --seeds 30 --workers 8 --out results\261130-shdars-full
-.\.venv_plot\Scripts\python.exe scripts\plot_shdars.py --input results\261130-shdars-full
+# 正式实验以北京时间生成归档目录
+$date = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString("yyMMdd")
+$experiment = "results/$date-shdars-full"
+if (Test-Path -LiteralPath $experiment) { throw "Choose a distinct experiment name." }
+java -Xmx4g -jar target\shdars_sim-1.0-SNAPSHOT.jar --suite all --seeds 30 --workers 8 --out $experiment
+python -B tools/plot_shdars.py --input $experiment
 ```
+
+绘图工具覆盖频选、CSI 老化与干扰、边缘站点比例及 PON 负载四组扫参。图保存在实验目录的 `figure/`，逐种子数据、置信区间和绘图清单位于 `csv/`。
