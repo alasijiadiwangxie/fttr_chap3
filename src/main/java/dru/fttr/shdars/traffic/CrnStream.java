@@ -12,6 +12,7 @@ public final class CrnStream {
     public static final long DOMAIN_CHANNEL = 3L;
     public static final long DOMAIN_CSI_NOISE = 4L;
     public static final long DOMAIN_OBSS = 5L;
+    public static final long DOMAIN_SLOT = 6L;
 
     private static final long DECODE_SALT = 0x94d049bb133111ebL;
     private static final long ATTEMPT_STEP = 0x9e3779b97f4a7c15L;

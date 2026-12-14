@@ -1,0 +1,14 @@
+{
+  "suite": "channel15", "phy_table_sha256": "abe515d8073822a3c9263a7c0b4a143683fd5957ed0a8cf40eceed53447d66dc",
+  "seed_first": 1, "seeds": 30, "workers": 8, "elapsed_s": 91.902,
+  "cycles": 6000, "warmup_cycles": 1000, "followup_cycles": 250,
+  "wifi_cycle_us": 1000, "pon_frame_us": 125, "guard_us": 2, "pon_upstream_gbps": 10,
+  "sfu_count": 4, "sta_per_sfu": 8, "ac_order": ["VO", "VI", "BE", "BK"], "poisson_mbps_per_sta": [10, 40, 40, 30],
+  "packet_bytes": [500, 1200, 1500, 1000], "deadlines_us": [5000, 12000, 80000, 250000], "max_retries": 6,
+  "subblock_mhz": 80, "subblock_count": 2, "segment_mhz": 20,
+  "interfered_segment_count": 4, "redraw_probability": 0.2, "masks": [15, 23, 27, 29, 30, 39, 43, 45, 46, 51, 53, 54, 57, 58, 60, 71, 75, 77, 78, 83, 85, 86, 89, 90, 92, 99, 101, 102, 105, 106, 108, 113, 114, 116, 120, 135, 139, 141, 142, 147, 149, 150, 153, 154, 156, 163, 165, 166, 169, 170, 172, 177, 178, 180, 184, 195, 197, 198, 201, 202, 204, 209, 210, 212, 216, 225, 226, 228, 232, 240],
+  "clean_snr_db": [22,25,28], "obss_drop_db": [0,1,3,6,9],
+  "link": "calibrated LDPC, no path loss, fading or DRU gain",
+  "mcs": 8, "streams": 2, "data_symbols": 57, "ru_sizes": [52, 106, 242, 484], "capacity_packets_by_ac_ru": [[8, 17, 40, 80], [3, 7, 16, 33], [2, 5, 13, 26], [4, 8, 20, 40]],
+  "pairing": "same arrivals, SFU interference and packet-attempt random variates. HYBRID_PLAN replays HYBRID radio."
+}

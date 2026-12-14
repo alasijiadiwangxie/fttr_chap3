@@ -1,0 +1,128 @@
+{
+  "data_type": "simulated",
+  "paired_seeds": 30,
+  "source_csv": "csv/summary_ci95_results.csv",
+  "source_sha256": "aea903a9b18947a03110c42b8a41297bf9dfde7632579b5941f417934c8b9763",
+  "style_preset": "assets/publication.mplstyle",
+  "dpi": 300,
+  "smoothing": "none",
+  "missing": "gap",
+  "figures": [
+    {
+      "file": "01_fading_vo_p99.png",
+      "suite": "fading",
+      "metric": "vo_p99_ms",
+      "scale": 1,
+      "schemes": [
+        "SH_DARS",
+        "BENCHMARK",
+        "DARS"
+      ],
+      "ticks": [
+        0,
+        2,
+        4,
+        6,
+        8
+      ],
+      "sha256": "100c9be546fc0ad7e8b56d6f5d05d6a0edb39cff919f1b6c11b1071e4f14fbd1"
+    },
+    {
+      "file": "02_fading_vi_p99.png",
+      "suite": "fading",
+      "metric": "vi_p99_ms",
+      "scale": 1,
+      "schemes": [
+        "SH_DARS",
+        "BENCHMARK",
+        "DARS"
+      ],
+      "ticks": [
+        0,
+        2,
+        4,
+        6,
+        8
+      ],
+      "sha256": "c185090f3e54d1b3df31d159114106d6d07c7929e9b1d0688b3235da712f0577"
+    },
+    {
+      "file": "03_fading_retries.png",
+      "suite": "fading",
+      "metric": "wireless_retrans_ratio",
+      "scale": 100,
+      "schemes": [
+        "SH_DARS",
+        "BENCHMARK",
+        "DARS"
+      ],
+      "ticks": [
+        0,
+        2,
+        4,
+        6,
+        8
+      ],
+      "sha256": "06956f546fa88e4431535a8851f07b09542a7f47159d49fec181c0151bec47e6"
+    },
+    {
+      "file": "04_strength_retries.png",
+      "suite": "strength",
+      "metric": "wireless_retrans_ratio",
+      "scale": 100,
+      "schemes": [
+        "SH_DARS",
+        "BENCHMARK",
+        "RRU_AWARE"
+      ],
+      "ticks": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ],
+      "sha256": "e1f4e691cb13f8bf2ab0f92d3bad148ffe77caa17d9e5f9dc1a9204146cbeb5d"
+    },
+    {
+      "file": "05_strength_budget.png",
+      "suite": "strength",
+      "metric": "pon_budget_mismatch",
+      "scale": 100,
+      "schemes": [
+        "SH_DARS",
+        "BENCHMARK",
+        "SH_DARS_RAW"
+      ],
+      "ticks": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ],
+      "sha256": "db656c3bfef6a9239c2ed151a1080675581af9ce68ad024c8a689cccbcdfe63e"
+    },
+    {
+      "file": "06_blocks_hybrid.png",
+      "suite": "blocks",
+      "metric": "hybrid_share",
+      "scale": 100,
+      "schemes": [
+        "SH_DARS"
+      ],
+      "ticks": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "sha256": "85507f2939edc244b8c527050c74239e69cfb6d33e7308da0094f7ba4d306c08"
+    }
+  ]
+}

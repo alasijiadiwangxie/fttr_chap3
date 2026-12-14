@@ -25,8 +25,8 @@ public final class Sfu {
             staQueues[i] = new Sta.QueueState(stations[i]);
         }
         int acCount = AccessCategory.ORDER.length;
-        this.opticalBacklog = new ArrayDeque[acCount];
-        this.freshArrivals = new ArrayDeque[acCount];
+        this.opticalBacklog = (ArrayDeque<DecodedArrival>[]) new ArrayDeque<?>[acCount];
+        this.freshArrivals = (ArrayDeque<DecodedArrival>[]) new ArrayDeque<?>[acCount];
         for (int a = 0; a < acCount; a++) {
             opticalBacklog[a] = new ArrayDeque<>();
             freshArrivals[a] = new ArrayDeque<>();
@@ -44,10 +44,6 @@ public final class Sfu {
 
     public int confirmedBacklogPackets(AccessCategory ac) {
         return dbrConfirmedPackets[ac.ordinal()];
-    }
-
-    public long confirmedBacklogBits(AccessCategory ac) {
-        return (long) dbrConfirmedPackets[ac.ordinal()] * ac.bits;
     }
 
     public int totalBacklogPackets() {

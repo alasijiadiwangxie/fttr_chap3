@@ -7,12 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * 标准资源二叉树子块联合求解器：
- * 结合“全局细粒度叶子二分图最大权匹配 + 自底向上树节点合并（Bottom-Up Coarsening）”
- * 与“双向冲突感知顶层拆分（Top-Down Tree-DP + Hungarian Refinement）”，
- * 彻底消除跨子块贪心饥饿与顺序偏差，确保平坦信道零伪影且在任意异构效用下高度逼近全局精确最优。
- */
+/** 保留的变粒度资源树启发式求解器。固定 RU242 的控制实验不调用该求解器。 */
 public final class SubblockTreeOptimizer {
 
     public static final class SubblockGrid {

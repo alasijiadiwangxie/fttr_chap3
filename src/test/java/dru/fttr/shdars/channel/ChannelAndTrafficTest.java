@@ -18,7 +18,9 @@ public final class ChannelAndTrafficTest {
     public static void runAll() {
         verifyCrnIsolationAndDeterminism();
         verifyVoiceZeroCycleNoDroppedNegativeTimestamps();
-        verifyUnbiasedChannelPosteriorAndObss();
+        verifyFlatChannel();
+        verifyChannelReport();
+        verifyPairedInterference();
     }
 
     private static void verifyCrnIsolationAndDeterminism() {
@@ -54,24 +56,43 @@ public final class ChannelAndTrafficTest {
         near(3200.0, totalVoPackets, 40.0, "VO periodic generator must emit ~10 packets per 50 ms without losing t=0 packets");
     }
 
-    private static void verifyUnbiasedChannelPosteriorAndObss() {
-        SimulationConfig cfg = SimulationConfig.defaults()
-                .withTopology(2, 4, 0.5)
-                .withSigmaFsDb(6.0)
-                .withChannelDynamics(2, 8.0, 0.25);
+    private static void verifyFlatChannel() {
+        SimulationConfig cfg = SimulationConfig.defaults().withSigmaFsDb(0.0);
         ChannelTruth truth = new ChannelTruth(cfg, 99);
         ChannelReport report = new ChannelReport(cfg, 99);
-        ObssInterference obss = new ObssInterference(cfg, 99);
+        for (int cycle = 0; cycle < 3; cycle++) {
+            truth.advanceToCycle(cycle);
+            report.observeCycle(cycle, truth);
+            for (int s = 0; s < cfg.totalStations(); s++) {
+                for (int g = 0; g < cfg.totalToneGroups(); g++) {
+                    near(1.0, truth.actualLinearGain()[s][g], 0.0, "flat channel gain");
+                    near(1.0, report.reportedLinearGain()[s][g], 0.0, "flat channel report");
+                }
+            }
+        }
+    }
+
+    private static void verifyChannelReport() {
+        SimulationConfig cfg = SimulationConfig.defaults()
+                .withTopology(2, 4, 0.5)
+                .withSigmaFsDb(6.0);
+        ChannelTruth truth = new ChannelTruth(cfg, 99, 2);
+        ChannelTruth live = new ChannelTruth(cfg, 99);
+        ChannelReport report = new ChannelReport(cfg, 99, 1.5);
 
         double sumTrueDb = 0.0;
         double sumRepDb = 0.0;
         long samples = 0;
-        int attenuatedSegments = 0;
 
         for (int c = 0; c < 200; c++) {
             truth.advanceToCycle(c);
+            live.advanceToCycle(c);
             report.observeCycle(c, truth);
-            obss.advanceToCycle(c);
+            near(truth.actualLinearGain()[0][0], live.actualLinearGain()[0][0], 0.0,
+                    "retaining CSI history must not change channel evolution");
+            double corr = Math.pow(truth.alphaTime(), Math.min(c, 2));
+            near(36.0 * (1.0 - corr * corr * 36.0 / (36.0 + 2.25)),
+                    report.conditionalVarianceDb2(), 1e-12, "variance follows actual age at startup");
             if (c >= 10) {
                 for (int s = 0; s < cfg.totalStations(); s++) {
                     for (int g = 0; g < cfg.totalToneGroups(); g++) {
@@ -80,19 +101,50 @@ public final class ChannelAndTrafficTest {
                         samples++;
                     }
                 }
-                for (int sfu = 0; sfu < cfg.sfuCount(); sfu++) {
-                    for (int seg = 0; seg < 8; seg++) {
-                        if (obss.attenuationAt(sfu, seg * 36) < 0.999) {
-                            attenuatedSegments++;
-                        }
+            }
+        }
+        near(0.0, sumTrueDb / samples, 0.35, "true fading dB mean is centered at 0 dB");
+        near(0.0, sumRepDb / samples, 0.25, "reported fading is centered in dB");
+    }
+
+    private static void verifyPairedInterference() {
+        SimulationConfig cfg = SimulationConfig.defaults().withTopology(2, 4, 0.5);
+        ObssInterference none = new ObssInterference(cfg.withInterference(0.0, 10.0), 99);
+        ObssInterference low = new ObssInterference(cfg.withInterference(0.25, 10.0), 99);
+        ObssInterference high = new ObssInterference(cfg.withInterference(0.75, 10.0), 99);
+        ObssInterference all = new ObssInterference(cfg.withInterference(1.0, 10.0), 99);
+        int hits = 0;
+        int trials = 0;
+        double blockDeviationSum = 0.0;
+        for (int cycle = 0; cycle < 1000; cycle++) {
+            none.advanceToCycle(cycle);
+            low.advanceToCycle(cycle);
+            high.advanceToCycle(cycle);
+            all.advanceToCycle(cycle);
+            for (int sfu = 0; sfu < cfg.sfuCount(); sfu++) {
+                int blockHits = 0;
+                for (int g = 0; g < cfg.totalToneGroups(); g += 36) {
+                    near(1.0, none.attenuationAt(sfu, g), 0.0, "p=0 leaves every segment clear");
+                    near(0.1, all.attenuationAt(sfu, g), 1e-14, "p=1 applies 10 dB to every segment");
+                    double attenuation = low.attenuationAt(sfu, g);
+                    near(attenuation, low.attenuationAt(sfu, g + 35), 0.0, "same 20 MHz segment");
+                    check(attenuation >= high.attenuationAt(sfu, g), "larger p retains every earlier hit");
+                    if (attenuation < 1.0) {
+                        near(0.1, attenuation, 1e-14, "fixed attenuation on hit");
+                        hits++;
+                        blockHits++;
+                    }
+                    trials++;
+                    if ((g + 36) % cfg.toneGroupsPerSubblock() == 0) {
+                        double deviation = blockHits / 4.0 - 0.25;
+                        blockDeviationSum += deviation * deviation;
+                        blockHits = 0;
                     }
                 }
             }
         }
-        near(0.0, sumTrueDb / samples, 0.35, "true fading dB mean is centered at 0 dB");
-        near(0.0, sumRepDb / samples, 0.25, "MMSE reported dB mean has zero systematic shrinkage bias");
-        // 190 cycles * 2 SFUs * 8 segments = 3040 trials; at p=0.25 expected hits = 760
-        near(760.0, attenuatedSegments, 120.0,
-                "OBSS 20MHz burst interference triggers around configured p=0.25");
+        near(0.25, (double) hits / trials, 0.02, "20 MHz hit frequency tracks p");
+        near(0.25 * 0.75 / 4, blockDeviationSum / (trials / 4), 0.005,
+                "the hit fraction across four independent 20 MHz segments has variance p(1-p)/4");
     }
 }

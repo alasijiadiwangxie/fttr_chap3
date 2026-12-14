@@ -3,7 +3,7 @@ package dru.fttr.shdars.entity;
 import java.util.ArrayDeque;
 
 /**
- * 房间关联终端（STA）物理属性与运行时发送缓存/BSR 上报状态。
+ * 房间关联终端（STA）物理属性与运行时发送缓存与历史译码状态。
  */
 public record Sta(
         int id,
@@ -26,9 +26,8 @@ public record Sta(
     public static final class QueueState {
         public final Sta sta;
         public final ArrayDeque<PendingMpdu> queue = new ArrayDeque<>();
-        private int bsrReportedPackets;
-        private long bsrHeadGeneratedUs;
-        private double perEwma;
+        private long attempts;
+        private long successes;
 
         public QueueState(Sta sta) {
             this.sta = sta;
@@ -38,35 +37,14 @@ public record Sta(
             queue.addLast(new PendingMpdu(packet));
         }
 
-        public void updateBsrSnapshot(long cycleEndUs) {
-            if (queue.isEmpty()) {
-                bsrReportedPackets = 0;
-                bsrHeadGeneratedUs = cycleEndUs;
-            } else {
-                // IEEE 802.11 BSR buffer status report snapshot at cycle end
-                bsrReportedPackets = queue.size();
-                bsrHeadGeneratedUs = queue.peekFirst().packet.generatedUs();
-            }
-        }
-
-        public int schedulablePackets(boolean idealBsr) {
-            return idealBsr ? queue.size() : Math.min(queue.size(), bsrReportedPackets);
-        }
-
-        public long reportedHeadUs(long nowUs, boolean idealBsr) {
-            if (idealBsr) {
-                PendingMpdu head = queue.peekFirst();
-                return head == null ? nowUs : head.packet.generatedUs();
-            }
-            return bsrReportedPackets > 0 ? bsrHeadGeneratedUs : nowUs;
+        /** 仅使用已完成的尝试。冷启动沿用计划量。 */
+        public double estimatedSuccessRate() {
+            return attempts == 0 ? 1.0 : (double) successes / attempts;
         }
 
         public void recordDecodeOutcome(boolean success) {
-            perEwma = 0.85 * perEwma + 0.15 * (success ? 0.0 : 1.0);
-        }
-
-        public double perEwma() {
-            return perEwma;
+            attempts++;
+            if (success) successes++;
         }
     }
 }

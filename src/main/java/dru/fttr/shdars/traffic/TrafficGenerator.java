@@ -1,6 +1,7 @@
 package dru.fttr.shdars.traffic;
 
 import dru.fttr.shdars.config.SimulationConfig;
+import dru.fttr.shdars.entity.AccessCategory;
 import dru.fttr.shdars.entity.Packet;
 import dru.fttr.shdars.entity.Sta;
 
@@ -10,7 +11,7 @@ import java.util.List;
 import java.util.SplittableRandom;
 
 /**
- * 四类标准 AC 异构业务流量发生器：
+ * 按 AC 区分的四类合成业务流量发生器：
  * - VO: 5 ms 周期微抖动小包（修复初始负时间戳漏包边界问题）；
  * - VI: 4 ms 准周期微突发 XR/高清视频切片（支持单周期多切片循环与簇内微秒级交错）；
  * - BE: 两态 Markov On-Off 突发交互流；
@@ -71,6 +72,7 @@ public final class TrafficGenerator {
         }
 
         void emit(long startUs, long endUs, List<Packet> out) {
+            // 负载为零表示关闭业务，正负载仅缩放数据流，语音仍按 5 ms 周期发送。
             if (loadScale <= 0.0) {
                 return;
             }
@@ -96,10 +98,10 @@ public final class TrafficGenerator {
                     }
                 }
                 case BE, BK -> {
-                    if (sta.ac() == dru.fttr.shdars.entity.AccessCategory.BE && random.nextDouble() < 0.20) {
+                    if (sta.ac() == AccessCategory.BE && random.nextDouble() < 0.20) {
                         burstOn = !burstOn;
                     }
-                    double rateMbps = sta.ac() == dru.fttr.shdars.entity.AccessCategory.BK
+                    double rateMbps = sta.ac() == AccessCategory.BK
                             ? sta.ac().offeredRateMbps
                             : (burstOn ? 2.0 * sta.ac().offeredRateMbps : 0.0);
                     double meanCount = wifiCycleUs * rateMbps * loadScale / sta.ac().bits;

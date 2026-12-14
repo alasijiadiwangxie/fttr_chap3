@@ -1,0 +1,97 @@
+{
+  "input_sha256": {
+    "channel15_phy.csv": "abe515d8073822a3c9263a7c0b4a143683fd5957ed0a8cf40eceed53447d66dc",
+    "channel15_phy_holdout.csv": "063b169d7b4d89ad8a6a7b2b9799655da3942757028242241a8817316f9fa6d3",
+    "channel15_phy_exact242.csv": "eb5de84e55a8e7d4f17de2a3704909699c4b4bc1aa402fb7e925a002ace3b7f2",
+    "channel15_slots242.txt": "3699a2a378001496710e148d71f72200afc9d4302148bc781a9c1683ca5bd87f",
+    "rbir.csv": "e3a2a5fb41b284b4090c16eb67a12797837e03d8560670e8daeb927ee671b806",
+    "awgn.csv": "5f0e196539f31203c8c70c06cc0a3d78ac0ae6984cda5c3d36ef2d2f7a76a4e1",
+    "channel15_link_analysis.py": "957fccc0b810e23bdcea6b8dc6048a3867a98be17b248291d19cd6444aa2e4ea"
+  },
+  "input_rows": {
+    "channel15_phy.csv": 57600,
+    "channel15_phy_holdout.csv": 57600,
+    "channel15_phy_exact242.csv": 7680
+  },
+  "exact242": {
+    "shared_weight": 0.6571428571428571,
+    "different_cells": 2304,
+    "different_mae_pp": 0.16732638888888887,
+    "different_max_abs_pp": 10.199999999999998,
+    "exact_per": 0.23062815476190476,
+    "approx_per": 0.23059541666666666,
+    "approx_bias_pp": -0.0032738095238099563,
+    "approx_mae_pp": 0.05736904761904761,
+    "approx_max_abs_pp": 10.199999999999998
+  },
+  "command": "python -B tools/channel15_link_analysis.py",
+  "unique_profiles": {
+    "calibration": 1476,
+    "holdout_including_exact": 1716
+  },
+  "trials_per_profile": {
+    "calibration": 2000,
+    "holdout": 1000
+  },
+  "local_mask_multiplicities": [
+    1,
+    4,
+    4,
+    6,
+    4,
+    6,
+    6,
+    4,
+    4,
+    6,
+    6,
+    4,
+    6,
+    4,
+    4,
+    1
+  ],
+  "selected": {
+    "snr_db": 22,
+    "drop_db": 1,
+    "holdout_per": 0.032284375,
+    "calibration_per": 0.0330203125,
+    "calibration_bias_pp": 0.07359374999999987,
+    "calibration_mae_pp": 0.26435267857142863,
+    "calibration_max_abs_pp": 2.200000000000002,
+    "rbir_nominal_per": 0.02458664100715243,
+    "rbir_nominal_bias_pp": -0.7697733992847573,
+    "rbir_nominal_mae_pp": 0.9523636074469036,
+    "rbir_nominal_max_abs_pp": 6.251684319232748,
+    "rbir_full_per": 0.026561525960431483,
+    "rbir_full_bias_pp": -0.572284903956852,
+    "rbir_full_mae_pp": 0.809199278482332,
+    "rbir_full_max_abs_pp": 5.098630668203391,
+    "median_per": 0.16986495535714285,
+    "distance_to_median": 0.13758058035714285,
+    "distance_to_22_3": 2.0,
+    "rank": 1,
+    "selected": 1
+  },
+  "rule": "Equal RU, mode, length, slot within RU, and 70 global masks. Rank D>0 by absolute distance from holdout median, Euclidean distance to (22,3), SNR, D.",
+  "intervals": "Pointwise Wilson 95% for each profile and length. Shared aliases and nested packet prefixes are not independent samples. Empty calibration fields mean an exact-only profile.",
+  "comparison": "PER in [0,1]. Bias, MAE and maximum absolute error in percentage points against full-codeword holdout. RBIR nominal uses payload bits only. RU242 bias = approximate minus exact. Identical profiles share trials.",
+  "outputs": {
+    "channel15_link_selection.csv": {
+      "rows": 15,
+      "sha256": "089bf7ea75e70e42b4c32792205ce197cdf5dc80a6c7599f28e3ec637cf7c72f"
+    },
+    "channel15_link_breakdown.csv": {
+      "rows": 480,
+      "sha256": "eb1e4a930f4108aeffcbc83baf341644ba0b6623076a9b2fdd956362877227c3"
+    },
+    "channel15_link_profiles.csv": {
+      "rows": 6864,
+      "sha256": "77f1e98e5c70d4befee30d029e69cb034fe2410e9c7f38f6cc177e75b28c9265"
+    },
+    "channel15_link_exact242.csv": {
+      "rows": 30,
+      "sha256": "cb9c6dfb7170bd93c6b60cf9ce4052341a778073cbc4de96bea1fb9d13b260e4"
+    }
+  }
+}

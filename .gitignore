@@ -1,15 +1,14 @@
 # 构建、试跑与本地历史输出
-/.venv/
-/.venv_plot/
 /target/
 /tmp/
-/output/
 /.codex-tmp/
-/results/chap3_shdars/
 __pycache__/
 *.pyc
 *.class
 *.log
+
+# CSV 数据
+*.csv
 
 # 本地编辑器配置
 .idea/

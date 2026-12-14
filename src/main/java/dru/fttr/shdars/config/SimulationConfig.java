@@ -1,232 +1,235 @@
 package dru.fttr.shdars.config;
 
-import java.util.Locale;
+import dru.fttr.shdars.entity.AccessCategory;
+import dru.fttr.shdars.mac.UlTbPpduTiming;
+import dru.fttr.shdars.phy.RuTree80MHz;
 
-/**
- * 全系统不可变参数配置（Single Source of Truth），支持外部 .properties 加载与场景变体派生。
- */
-public record SimulationConfig(
-        int cycles,
-        int warmupCycles,
-        int wifiCycleUs,
-        int ponFrameUs,
-        double ponGuardUs,
-        int sfuCount,
-        int stasPerSfu,
-        double edgeStaRatio,
-        int subblockCount,
-        int toneGroupsPerSubblock,
-        int spatialStreams,
-        double staMaxTxDbm,
-        boolean enableLpiPsdLimit,
-        double lpiPsdDbmPerMhz,
-        double targetRssiDbm,
-        double sigmaFsDb,
-        double coherenceTimeMs,
-        double freqCorrelation,
-        int csiDelayCycles,
-        double csiNoiseStdDb,
-        double obssInterferenceProb,
-        double obssInterferenceMinDb,
-        double obssInterferenceMaxDb,
-        double druImplementationLossDb,
-        double druExtraPreambleUs,
-        boolean enableDynamicMcs,
-        int fixedMcsIndex,
-        int maxRetries,
-        double urgencyExponent,
-        double riskPenaltyScale,
-        double opticalBackpressureWeight,
-        double modeSwitchHysteresis,
-        boolean idealBsr,
-        double ponUpstreamGbps,
-        double kappaScale,
-        double loadScale) {
+import java.util.Properties;
 
-    public SimulationConfig {
-        if (warmupCycles < 0 || cycles <= warmupCycles) {
-            throw new IllegalArgumentException("cycles must exceed non-negative warmupCycles");
+/** 第三章的实验变量。配置文件、场景和快照共用同一组键。 */
+public final class SimulationConfig {
+    public enum McsRule { TARGET_PER, FIXED_8, LEGACY }
+    private final McsRule mcsRule;
+    public enum SinrMapping { EESM, CESM, RBIR }
+
+    private final SinrMapping sinrMapping;
+    private final Properties values;
+    private final int cycles;
+    private final int warmupCycles;
+    private final int wifiCycleUs;
+    private final int ponFrameUs;
+    private final double ponGuardUs;
+    private final int sfuCount;
+    private final int stasPerSfu;
+    private final double edgeStaRatio;
+    private final int subblockCount;
+    private final int spatialStreams;
+    private final double staMaxTxDbm;
+    private final double targetRssiDbm;
+    private final double mcsMarginDb;
+    private final double sigmaFsDb;
+    private final double coherenceTimeMs;
+    private final double freqCorrelation;
+    private final double obssInterferenceProb;
+    private final double obssDropDb;
+    private final int obssMask;
+    private final int maxRetries;
+    private final double ponUpstreamGbps;
+    private final double loadScale;
+    private final int[] packetBits = new int[AccessCategory.ORDER.length];
+
+    SimulationConfig(Properties values) {
+        this.values = new Properties();
+        this.values.putAll(values);
+        sinrMapping = SinrMapping.valueOf(values.getProperty("phy.sinrMapping").trim());
+        mcsRule = McsRule.valueOf(values.getProperty("phy.mcsRule").trim());
+        require((sinrMapping == SinrMapping.RBIR) == (mcsRule != McsRule.LEGACY),
+                "RBIR uses TARGET_PER or FIXED_8; EESM/CESM require LEGACY");
+        cycles = integer("sim.cycles");
+        warmupCycles = integer("sim.warmupCycles");
+        wifiCycleUs = integer("sim.wifiCycleUs");
+        ponFrameUs = integer("sim.ponFrameUs");
+        ponGuardUs = number("sim.ponGuardUs");
+        sfuCount = integer("topology.sfuCount");
+        stasPerSfu = integer("topology.stasPerSfu");
+        edgeStaRatio = number("topology.edgeStaRatio");
+        subblockCount = integer("phy.subblockCount");
+        spatialStreams = integer("phy.spatialStreams");
+        staMaxTxDbm = number("phy.staMaxTxDbm");
+        targetRssiDbm = number("phy.targetRssiDbm");
+        mcsMarginDb = number("phy.mcsMarginDb");
+        sigmaFsDb = number("channel.sigmaFsDb");
+        coherenceTimeMs = number("channel.coherenceTimeMs");
+        freqCorrelation = number("channel.freqCorrelation");
+        obssInterferenceProb = number("channel.obssInterferenceProb");
+        obssDropDb = number("channel.obssDropDb");
+        obssMask = integer("channel.obssMask");
+        maxRetries = integer("mac.maxRetries");
+        ponUpstreamGbps = number("pon.upstreamGbps");
+        loadScale = number("traffic.loadScale");
+        for (AccessCategory ac : AccessCategory.ORDER) {
+            String key = "traffic.packetBytes." + ac;
+            packetBits[ac.ordinal()] = values.containsKey(key) ? Math.multiplyExact(8, integer(key)) : ac.bits;
+            require(packetBits[ac.ordinal()] > 0, "empty payload");
         }
-        if (wifiCycleUs <= 0 || ponFrameUs <= 0 || wifiCycleUs % ponFrameUs != 0) {
-            throw new IllegalArgumentException("wifiCycleUs must be a positive multiple of ponFrameUs");
+
+        require(warmupCycles() >= 0 && cycles() > warmupCycles(), "cycles must exceed non-negative warmup");
+        require(wifiCycleUs() > 0 && ponFrameUs() > 0 && wifiCycleUs() % ponFrameUs() == 0,
+                "wifiCycleUs must be a positive multiple of ponFrameUs");
+        require(ponGuardUs() >= 0 && ponGuardUs() < ponFrameUs(), "invalid guard time");
+        require(sfuCount() > 0 && stasPerSfu() > 0 && stasPerSfu() <= 63, "invalid topology");
+        require(edgeStaRatio() >= 0 && edgeStaRatio() <= 1, "invalid edge ratio");
+        require(subblockCount() == 1 || subblockCount() == 2, "use one or two 80 MHz subblocks");
+        require(obssMask >= -1 && obssMask < (1 << (4 * subblockCount)), "OBSS mask outside configured band");
+        require(spatialStreams() > 0 && spatialStreams() <= 2, "use one or two streams for DRU comparison");
+        require(mcsMarginDb() >= 0, "invalid link budget");
+        require(sigmaFsDb() >= 0 && coherenceTimeMs() > 0, "invalid fading parameters");
+        require(freqCorrelation() >= 0 && freqCorrelation() <= 1, "invalid frequency correlation");
+        require(obssInterferenceProb() >= 0 && obssInterferenceProb() <= 1 && obssDropDb() >= 0,
+                "invalid interference probability or attenuation");
+        require(maxRetries() >= 0 && loadScale() >= 0, "negative retries or load");
+        double lineRate = ponUpstreamGbps() * 1000;
+        for (int bits : packetBits) {
+            require(lineRate > 0 && Math.floor(ponFrameUs() * lineRate) - Math.ceil(ponGuardUs() * lineRate)
+                    >= bits, "PON frame cannot carry a full packet after guard");
         }
-        if (sfuCount < 1 || stasPerSfu < 1 || stasPerSfu > 63) {
-            throw new IllegalArgumentException("sfuCount >= 1 and 1 <= stasPerSfu <= 63 required");
-        }
-        if (subblockCount != 1 && subblockCount != 2) {
-            throw new IllegalArgumentException("subblockCount must be 1 (80 MHz) or 2 (160 MHz)");
-        }
-        if (toneGroupsPerSubblock != 144) {
-            throw new IllegalArgumentException("Standard 802.11bn tree requires 144 tone-groups per 80 MHz subblock");
-        }
-        if (!Double.isFinite(edgeStaRatio) || edgeStaRatio < 0.0 || edgeStaRatio > 1.0) {
-            throw new IllegalArgumentException("edgeStaRatio must be within [0, 1]");
-        }
-        if (!Double.isFinite(sigmaFsDb) || sigmaFsDb < 0.0) {
-            throw new IllegalArgumentException("sigmaFsDb must be non-negative");
-        }
-        if (!Double.isFinite(obssInterferenceProb) || obssInterferenceProb < 0.0 || obssInterferenceProb > 1.0) {
-            throw new IllegalArgumentException("obssInterferenceProb must be within [0, 1]");
-        }
-        if (!Double.isFinite(ponUpstreamGbps) || ponUpstreamGbps <= 0.0) {
-            throw new IllegalArgumentException("ponUpstreamGbps must be positive");
-        }
-        if (!Double.isFinite(loadScale) || loadScale < 0.0) {
-            throw new IllegalArgumentException("loadScale must be non-negative");
-        }
-        if (fixedMcsIndex < 0 || fixedMcsIndex > 11) {
-            throw new IllegalArgumentException("fixedMcsIndex must be in 0..11");
-        }
+        require(UlTbPpduTiming.availableDataSymbols(this) > 0, "no time for payload");
     }
 
-    public static SimulationConfig defaults() {
-        return new SimulationConfig(
-                6_000,
-                1_000,
-                1_000,
-                125,
-                2.0,
-                8,
-                12,
-                0.50,
-                2,
-                144,
-                2,
-                18.0,
-                true,
-                -1.0,
-                -58.0,
-                6.0,
-                8.0,
-                0.92,
-                2,
-                1.5,
-                0.15,
-                4.0,
-                9.0,
-                0.5,
-                28.0,
-                true,
-                7,
-                6,
-                1.5,
-                1.0,
-                0.6,
-                0.02,
-                false,
-                2.5,
-                1.0,
-                0.85);
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new IllegalArgumentException(message);
     }
 
-    public long measurementStartUs() {
-        return (long) warmupCycles * wifiCycleUs;
+    private int integer(String key) {
+        return Integer.parseInt(values.getProperty(key).trim());
     }
 
-    public long measurementEndUs() {
-        return (long) cycles * wifiCycleUs;
+    private double number(String key) {
+        double value = Double.parseDouble(values.getProperty(key).trim());
+        require(Double.isFinite(value), "non-finite " + key);
+        return value;
     }
 
-    public int totalStations() {
-        return Math.multiplyExact(sfuCount, stasPerSfu);
+    public static SimulationConfig defaults() { return ConfigLoader.defaults(); }
+
+    public McsRule mcsRule() { return mcsRule; }
+    public SinrMapping sinrMapping() { return sinrMapping; }
+    public int cycles() { return cycles; }
+    public int warmupCycles() { return warmupCycles; }
+    public int wifiCycleUs() { return wifiCycleUs; }
+    public int ponFrameUs() { return ponFrameUs; }
+    public double ponGuardUs() { return ponGuardUs; }
+    public int sfuCount() { return sfuCount; }
+    public int stasPerSfu() { return stasPerSfu; }
+    public double edgeStaRatio() { return edgeStaRatio; }
+    public int subblockCount() { return subblockCount; }
+    public int spatialStreams() { return spatialStreams; }
+    public double staMaxTxDbm() { return staMaxTxDbm; }
+    public double targetRssiDbm() { return targetRssiDbm; }
+    public double mcsMarginDb() { return mcsMarginDb; }
+    public double sigmaFsDb() { return sigmaFsDb; }
+    public double coherenceTimeMs() { return coherenceTimeMs; }
+    public double freqCorrelation() { return freqCorrelation; }
+    public double obssInterferenceProb() { return obssInterferenceProb; }
+    public double obssDropDb() { return obssDropDb; }
+    public int obssMask() { return obssMask; }
+    public int maxRetries() { return maxRetries; }
+    public double ponUpstreamGbps() { return ponUpstreamGbps; }
+    public double loadScale() { return loadScale; }
+    public int packetBits(AccessCategory ac) { return packetBits[ac.ordinal()]; }
+
+    /** 固定业务包长由同一份配置传给发送端、光侧预算和统计账本。 */
+    public SimulationConfig withPacketBytes(int... lengths) {
+        require(lengths.length == AccessCategory.ORDER.length, "one packet length per AC");
+        Properties p = new Properties();
+        p.putAll(values);
+        for (AccessCategory ac : AccessCategory.ORDER)
+            p.setProperty("traffic.packetBytes." + ac, Integer.toString(lengths[ac.ordinal()]));
+        return new SimulationConfig(p);
+    }
+    public int toneGroupsPerSubblock() { return RuTree80MHz.TONE_GROUPS; }
+    public int totalToneGroups() { return subblockCount() * toneGroupsPerSubblock(); }
+    public int totalStations() { return Math.multiplyExact(sfuCount(), stasPerSfu()); }
+    public long measurementStartUs() { return (long) warmupCycles() * wifiCycleUs(); }
+    public long measurementEndUs() { return (long) cycles() * wifiCycleUs(); }
+
+    public boolean inWindow(long timeUs) {
+        return timeUs >= measurementStartUs() && timeUs < measurementEndUs();
     }
 
-    public int totalToneGroups() {
-        return subblockCount * toneGroupsPerSubblock;
+    public SimulationConfig withOverrides(Properties changes) {
+        Properties copy = new Properties();
+        copy.putAll(values);
+        for (String key : changes.stringPropertyNames()) {
+            require(values.containsKey(key), "unknown parameter " + key);
+            copy.setProperty(key, changes.getProperty(key));
+        }
+        return new SimulationConfig(copy);
     }
 
-    public SimulationConfig withHorizon(int newCycles, int newWarmup) {
-        return new SimulationConfig(
-                newCycles, newWarmup, wifiCycleUs, ponFrameUs, ponGuardUs,
-                sfuCount, stasPerSfu, edgeStaRatio, subblockCount, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, enableLpiPsdLimit, lpiPsdDbmPerMhz, targetRssiDbm,
-                sigmaFsDb, coherenceTimeMs, freqCorrelation, csiDelayCycles, csiNoiseStdDb,
-                obssInterferenceProb, obssInterferenceMinDb, obssInterferenceMaxDb,
-                druImplementationLossDb, druExtraPreambleUs, enableDynamicMcs, fixedMcsIndex,
-                maxRetries, urgencyExponent, riskPenaltyScale, opticalBackpressureWeight,
-                modeSwitchHysteresis, idealBsr, ponUpstreamGbps, kappaScale, loadScale);
+    public SimulationConfig withHorizon(int cycles, int warmup) {
+        Properties p = new Properties();
+        p.setProperty("sim.cycles", Integer.toString(cycles));
+        p.setProperty("sim.warmupCycles", Integer.toString(warmup));
+        return withOverrides(p);
     }
 
-    public SimulationConfig withTopology(int newSfus, int newStasPerSfu, double newEdgeRatio) {
-        return new SimulationConfig(
-                cycles, warmupCycles, wifiCycleUs, ponFrameUs, ponGuardUs,
-                newSfus, newStasPerSfu, newEdgeRatio, subblockCount, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, enableLpiPsdLimit, lpiPsdDbmPerMhz, targetRssiDbm,
-                sigmaFsDb, coherenceTimeMs, freqCorrelation, csiDelayCycles, csiNoiseStdDb,
-                obssInterferenceProb, obssInterferenceMinDb, obssInterferenceMaxDb,
-                druImplementationLossDb, druExtraPreambleUs, enableDynamicMcs, fixedMcsIndex,
-                maxRetries, urgencyExponent, riskPenaltyScale, opticalBackpressureWeight,
-                modeSwitchHysteresis, idealBsr, ponUpstreamGbps, kappaScale, loadScale);
+    public SimulationConfig withTopology(int sfus, int stations, double edge) {
+        Properties p = new Properties();
+        p.setProperty("topology.sfuCount", Integer.toString(sfus));
+        p.setProperty("topology.stasPerSfu", Integer.toString(stations));
+        p.setProperty("topology.edgeStaRatio", Double.toString(edge));
+        return withOverrides(p);
     }
 
-    public SimulationConfig withSigmaFsDb(double newSigmaFsDb) {
-        return new SimulationConfig(
-                cycles, warmupCycles, wifiCycleUs, ponFrameUs, ponGuardUs,
-                sfuCount, stasPerSfu, edgeStaRatio, subblockCount, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, enableLpiPsdLimit, lpiPsdDbmPerMhz, targetRssiDbm,
-                newSigmaFsDb, coherenceTimeMs, freqCorrelation, csiDelayCycles, csiNoiseStdDb,
-                obssInterferenceProb, obssInterferenceMinDb, obssInterferenceMaxDb,
-                druImplementationLossDb, druExtraPreambleUs, enableDynamicMcs, fixedMcsIndex,
-                maxRetries, urgencyExponent, riskPenaltyScale, opticalBackpressureWeight,
-                modeSwitchHysteresis, idealBsr, ponUpstreamGbps, kappaScale, loadScale);
+    public SimulationConfig withMapping(SinrMapping mapping) {
+        Properties p = new Properties();
+        p.setProperty("phy.sinrMapping", mapping.name());
+        if (mapping != SinrMapping.RBIR) p.setProperty("phy.mcsRule", McsRule.LEGACY.name());
+        else if (mcsRule == McsRule.LEGACY) p.setProperty("phy.mcsRule", McsRule.TARGET_PER.name());
+        return withOverrides(p);
     }
 
-    public SimulationConfig withChannelDynamics(int newCsiDelay, double newCoherenceMs, double newObssProb) {
-        return new SimulationConfig(
-                cycles, warmupCycles, wifiCycleUs, ponFrameUs, ponGuardUs,
-                sfuCount, stasPerSfu, edgeStaRatio, subblockCount, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, enableLpiPsdLimit, lpiPsdDbmPerMhz, targetRssiDbm,
-                sigmaFsDb, newCoherenceMs, freqCorrelation, newCsiDelay, csiNoiseStdDb,
-                newObssProb, obssInterferenceMinDb, obssInterferenceMaxDb,
-                druImplementationLossDb, druExtraPreambleUs, enableDynamicMcs, fixedMcsIndex,
-                maxRetries, urgencyExponent, riskPenaltyScale, opticalBackpressureWeight,
-                modeSwitchHysteresis, idealBsr, ponUpstreamGbps, kappaScale, loadScale);
+    public SimulationConfig withMcsRule(McsRule rule) {
+        Properties p = new Properties();
+        p.setProperty("phy.mcsRule", rule.name());
+        return withOverrides(p);
     }
 
-    public SimulationConfig withPonAndLoad(double newPonGbps, double newLoadScale) {
-        return new SimulationConfig(
-                cycles, warmupCycles, wifiCycleUs, ponFrameUs, ponGuardUs,
-                sfuCount, stasPerSfu, edgeStaRatio, subblockCount, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, enableLpiPsdLimit, lpiPsdDbmPerMhz, targetRssiDbm,
-                sigmaFsDb, coherenceTimeMs, freqCorrelation, csiDelayCycles, csiNoiseStdDb,
-                obssInterferenceProb, obssInterferenceMinDb, obssInterferenceMaxDb,
-                druImplementationLossDb, druExtraPreambleUs, enableDynamicMcs, fixedMcsIndex,
-                maxRetries, urgencyExponent, riskPenaltyScale, opticalBackpressureWeight,
-                modeSwitchHysteresis, idealBsr, newPonGbps, kappaScale, newLoadScale);
+    public SimulationConfig withSigmaFsDb(double sigma) {
+        Properties p = new Properties();
+        p.setProperty("channel.sigmaFsDb", Double.toString(sigma));
+        return withOverrides(p);
     }
 
-    public SimulationConfig withAblation(int newSubblocks, boolean dynamicMcs, int fixedMcs, boolean lpiPsd) {
-        return new SimulationConfig(
-                cycles, warmupCycles, wifiCycleUs, ponFrameUs, ponGuardUs,
-                sfuCount, stasPerSfu, edgeStaRatio, newSubblocks, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, lpiPsd, lpiPsdDbmPerMhz, targetRssiDbm,
-                sigmaFsDb, coherenceTimeMs, freqCorrelation, csiDelayCycles, csiNoiseStdDb,
-                obssInterferenceProb, obssInterferenceMinDb, obssInterferenceMaxDb,
-                druImplementationLossDb, druExtraPreambleUs, dynamicMcs, fixedMcs,
-                maxRetries, urgencyExponent, riskPenaltyScale, opticalBackpressureWeight,
-                modeSwitchHysteresis, idealBsr, ponUpstreamGbps, kappaScale, loadScale);
+    public SimulationConfig withInterference(double probability, double dropDb) {
+        Properties p = new Properties();
+        p.setProperty("channel.obssMask", "-1");
+        p.setProperty("channel.obssInterferenceProb", Double.toString(probability));
+        p.setProperty("channel.obssDropDb", Double.toString(dropDb));
+        return withOverrides(p);
+    }
+
+    public SimulationConfig withFixedInterference(int mask, double dropDb) {
+        require(mask >= 0, "fixed interference requires a non-negative mask");
+        Properties p = new Properties();
+        p.setProperty("channel.obssMask", Integer.toString(mask));
+        p.setProperty("channel.obssInterferenceProb", "0");
+        p.setProperty("channel.obssDropDb", Double.toString(dropDb));
+        return withOverrides(p);
+    }
+
+    public SimulationConfig withPonAndLoad(double gbps, double load) {
+        Properties p = new Properties();
+        p.setProperty("pon.upstreamGbps", Double.toString(gbps));
+        p.setProperty("traffic.loadScale", Double.toString(load));
+        return withOverrides(p);
     }
 
     public String toJsonObject() {
-        return String.format(Locale.ROOT,
-                "{\"cycles\":%d,\"warmup_cycles\":%d,\"wifi_cycle_us\":%d,\"pon_frame_us\":%d,"
-                        + "\"pon_guard_us\":%s,\"sfu_count\":%d,\"stas_per_sfu\":%d,\"edge_sta_ratio\":%s,"
-                        + "\"subblock_count\":%d,\"tone_groups_per_subblock\":%d,\"spatial_streams\":%d,"
-                        + "\"sta_max_tx_dbm\":%s,\"enable_lpi_psd_limit\":%b,\"lpi_psd_dbm_per_mhz\":%s,"
-                        + "\"target_rssi_dbm\":%s,\"sigma_fs_db\":%s,\"coherence_time_ms\":%s,"
-                        + "\"freq_correlation\":%s,\"csi_delay_cycles\":%d,\"csi_noise_std_db\":%s,"
-                        + "\"obss_interference_prob\":%s,\"dru_implementation_loss_db\":%s,"
-                        + "\"dru_extra_preamble_us\":%s,\"enable_dynamic_mcs\":%b,\"fixed_mcs_index\":%d,"
-                        + "\"max_retries\":%d,\"urgency_exponent\":%s,\"risk_penalty_scale\":%s,"
-                        + "\"optical_backpressure_weight\":%s,\"mode_switch_hysteresis\":%s,"
-                        + "\"ideal_bsr\":%b,\"pon_upstream_gbps\":%s,\"kappa_scale\":%s,\"load_scale\":%s}",
-                cycles, warmupCycles, wifiCycleUs, ponFrameUs, ponGuardUs,
-                sfuCount, stasPerSfu, edgeStaRatio, subblockCount, toneGroupsPerSubblock, spatialStreams,
-                staMaxTxDbm, enableLpiPsdLimit, lpiPsdDbmPerMhz, targetRssiDbm,
-                sigmaFsDb, coherenceTimeMs, freqCorrelation, csiDelayCycles, csiNoiseStdDb,
-                obssInterferenceProb, druImplementationLossDb, druExtraPreambleUs,
-                enableDynamicMcs, fixedMcsIndex, maxRetries, urgencyExponent, riskPenaltyScale,
-                opticalBackpressureWeight, modeSwitchHysteresis, idealBsr,
-                ponUpstreamGbps, kappaScale, loadScale);
+        return values.stringPropertyNames().stream().sorted()
+                .map(k -> "\"" + k + "\":" + (k.equals("phy.sinrMapping") || k.equals("phy.mcsRule")
+                        ? "\"" + values.getProperty(k).trim() + "\"" : number(k)))
+                .collect(java.util.stream.Collectors.joining(",", "{", "}"));
     }
 }

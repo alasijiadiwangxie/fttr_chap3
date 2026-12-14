@@ -3,10 +3,11 @@ package dru.fttr.shdars.channel;
 import dru.fttr.shdars.config.SimulationConfig;
 import dru.fttr.shdars.traffic.CrnStream;
 
+import java.util.Arrays;
 import java.util.SplittableRandom;
 
 /**
- * 频域多径相关 + 时间 AR(1) 连续演化的真实小尺度衰落模型（零均值 dB 高斯过程，消除对数正态非对称偏置）。
+ * 频域相关、时间 AR(1) 演化的衰落模型。零均值针对 dB 域，线性增益的中位数为 1。
  */
 public final class ChannelTruth {
     private static final double LN10_OVER_10 = Math.log(10.0) / 10.0;
@@ -20,25 +21,41 @@ public final class ChannelTruth {
     private final double freqIndependentScale;
 
     public ChannelTruth(SimulationConfig config, long seed) {
+        this(config, seed, 0);
+    }
+
+    // 延迟历史仅供独立的 CSI 参考模型使用。
+    public ChannelTruth(SimulationConfig config, long seed, int delayCycles) {
+        if (delayCycles < 0) {
+            throw new IllegalArgumentException("delayCycles must be non-negative");
+        }
         this.config = config;
         this.rng = CrnStream.stream(seed, CrnStream.DOMAIN_CHANNEL, 0);
-        int ringSize = config.csiDelayCycles() + 1;
+        int ringSize = Math.addExact(delayCycles, 1);
         int staCount = config.totalStations();
         int totalGroups = config.totalToneGroups();
         this.historyDb = new double[ringSize][staCount][totalGroups];
         this.currentLinearGain = new double[staCount][totalGroups];
+        if (config.sigmaFsDb() == 0.0) {
+            for (double[] gains : currentLinearGain) {
+                Arrays.fill(gains, 1.0);
+            }
+        }
         double dtMs = config.wifiCycleUs() / 1000.0;
-        this.alphaTime = Math.exp(-dtMs / Math.max(0.1, config.coherenceTimeMs()));
+        this.alphaTime = Math.exp(-dtMs / config.coherenceTimeMs());
         this.timeInnovationScale = Math.sqrt(Math.max(0.0, 1.0 - alphaTime * alphaTime));
         double rho = config.freqCorrelation();
         this.freqIndependentScale = Math.sqrt(Math.max(0.0, 1.0 - rho * rho));
     }
 
     public void advanceToCycle(int cycle) {
+        double sigma = config.sigmaFsDb();
+        if (sigma == 0.0) {
+            return;
+        }
         int ring = historyDb.length;
         double[][] currentDb = historyDb[cycle % ring];
         double[][] prevDb = historyDb[(cycle + ring - 1) % ring];
-        double sigma = config.sigmaFsDb();
         int groups = config.toneGroupsPerSubblock();
         double rho = config.freqCorrelation();
 
@@ -47,11 +64,6 @@ public final class ChannelTruth {
                 int start = block * groups;
                 double innovation = 0.0;
                 for (int k = start; k < start + groups; k++) {
-                    if (sigma == 0.0) {
-                        currentDb[sta][k] = 0.0;
-                        currentLinearGain[sta][k] = 1.0;
-                        continue;
-                    }
                     double g = rng.nextGaussian();
                     innovation = (k == start) ? g : (rho * innovation + freqIndependentScale * g);
                     double db = (cycle == 0)
@@ -65,13 +77,13 @@ public final class ChannelTruth {
     }
 
     public double[][] staleFadingDb(int cycle) {
-        int age = Math.min(cycle, config.csiDelayCycles());
+        int age = effectiveAgeCycles(cycle);
         int ring = historyDb.length;
         return historyDb[(cycle - age + ring) % ring];
     }
 
     public int effectiveAgeCycles(int cycle) {
-        return Math.min(cycle, config.csiDelayCycles());
+        return Math.min(cycle, historyDb.length - 1);
     }
 
     public double alphaTime() {

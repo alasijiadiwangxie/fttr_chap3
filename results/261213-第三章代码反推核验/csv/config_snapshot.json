@@ -1,0 +1,20 @@
+{
+  "model": "FTTR RU242 mapping and predictive optical grants",
+  "schemes": ["BENCHMARK", "RRU_AWARE", "DARS", "SH_DARS_RAW", "SH_DARS"],
+  "paired_seeds": 30,
+  "workers": 4,
+  "elapsed_wall_seconds": 4.059,
+  "reference_packet_bits": 11664, "target_per": 0.10,
+  "legacy_mcs_thresholds_db": [2.5, 5.5, 8.5, 11.5, 14.8, 18.2, 19.8, 21.5, 24.2, 26.2, 29.0, 31.5],
+  "bits_per_data_tone": [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 4.5, 5.0, 6.0, 6.666666666666667, 7.5, 8.333333333333334],
+  "legacy_eesm_beta": [1.0, 1.8, 2.6, 4.5, 7.5, 14.0, 18.5, 25.0, 42.0, 62.0, 110.0, 175.0],
+  "access_categories": [
+    {"ac":"VO","bytes":256,"deadline_us":5000,"offered_mbps":0.4096},
+    {"ac":"VI","bytes":1200,"deadline_us":12000,"offered_mbps":35.0},
+    {"ac":"BE","bytes":1500,"deadline_us":80000,"offered_mbps":45.0},
+    {"ac":"BK","bytes":1500,"deadline_us":250000,"offered_mbps":25.0}
+  ],
+  "scenarios": [
+    {"suite":"strength","scenario":"drop_6","sweep_param":"channel.obssDropDb","sweep_value":6.0,"config":{"channel.coherenceTimeMs":8.0,"channel.freqCorrelation":0.92,"channel.obssDropDb":6.0,"channel.obssInterferenceProb":0.2,"channel.obssMask":-1.0,"channel.sigmaFsDb":0.0,"mac.maxRetries":6.0,"phy.mcsMarginDb":6.0,"phy.mcsRule":"TARGET_PER","phy.sinrMapping":"RBIR","phy.spatialStreams":2.0,"phy.staMaxTxDbm":18.0,"phy.subblockCount":2.0,"phy.targetRssiDbm":-58.0,"pon.upstreamGbps":10.0,"sim.cycles":6000.0,"sim.ponFrameUs":125.0,"sim.ponGuardUs":2.0,"sim.warmupCycles":1000.0,"sim.wifiCycleUs":1000.0,"topology.edgeStaRatio":0.5,"topology.sfuCount":4.0,"topology.stasPerSfu":8.0,"traffic.loadScale":0.4}}
+  ]
+}

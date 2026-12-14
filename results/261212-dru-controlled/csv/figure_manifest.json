@@ -1,0 +1,18 @@
+{
+  "data_type": "simulated",
+  "paired_seeds": 30,
+  "smoothing": "none",
+  "source_csv": "csv/summary_ci95_results.csv",
+  "style_preset": "assets/publication.mplstyle",
+  "formats": [
+    "png"
+  ],
+  "figures": [
+    "01_wireless_failure.png",
+    "02_forecast_rmse.png",
+    "03_strength_failure.png",
+    "03b_cesm_failure.png",
+    "04_grant_waste.png",
+    "05_optical_delay.png"
+  ]
+}

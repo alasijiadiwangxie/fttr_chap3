@@ -28,12 +28,6 @@ public final class Mfu {
         }
     }
 
-    public void updateAllBsrSnapshots(long cycleEndUs) {
-        for (Sta.QueueState qs : flatStaIndex) {
-            qs.updateBsrSnapshot(cycleEndUs);
-        }
-    }
-
     public int totalOpticalBacklogPackets() {
         int sum = 0;
         for (Sfu sfu : sfus) {

@@ -1,12 +1,7 @@
 package dru.fttr.shdars.scheduler;
 
-import dru.fttr.shdars.channel.ChannelReport;
-import dru.fttr.shdars.channel.ChannelTruth;
 import dru.fttr.shdars.channel.IndoorTopology;
-import dru.fttr.shdars.channel.ObssInterference;
-import dru.fttr.shdars.config.SchemePolicy;
 import dru.fttr.shdars.config.SimulationConfig;
-import dru.fttr.shdars.entity.AccessCategory;
 import dru.fttr.shdars.entity.Packet;
 import dru.fttr.shdars.entity.Sfu;
 import dru.fttr.shdars.entity.Sta;
@@ -25,7 +20,7 @@ public final class SubblockTreeOptimizerTest {
     public static void runAll() {
         verifyExact295OnThreeChildContentionFixture();
         verifyNearZeroOptimalityGapOnRandomSixStaGrids();
-        verifyZeroSpuriousHybridOnFlatNearChannel();
+        verifyFixedRuRotation();
     }
 
     private static void verifyExact295OnThreeChildContentionFixture() {
@@ -42,7 +37,7 @@ public final class SubblockTreeOptimizerTest {
             int nodeId = rru242.children().get(c).id();
             for (int sta = 0; sta < 3; sta++) {
                 if (childScores[c][sta] > 0) {
-                    g0.links[nodeId][sta] = new EesmSinrModel.CandidateLink(0, 1, 1.0, 0.0, 1.0, childScores[c][sta]);
+                    g0.links[nodeId][sta] = new EesmSinrModel.CandidateLink(0, 1, 1.0, childScores[c][sta]);
                 }
             }
         }
@@ -84,43 +79,47 @@ public final class SubblockTreeOptimizerTest {
         check(meanGapPct < 3.0, "mean optimality gap across adversarial random 6-STA grids must be < 3.0%");
     }
 
-    private static void verifyZeroSpuriousHybridOnFlatNearChannel() {
-        SimulationConfig flatCfg = SimulationConfig.defaults()
-                .withTopology(1, 8, 0.0)
-                .withSigmaFsDb(0.0)
-                .withChannelDynamics(0, 100.0, 0.0);
-        Sta[][] rooms = IndoorTopology.createRooms(flatCfg, 88);
-        for (int i = 0; i < rooms[0].length; i++) {
-            Sta old = rooms[0][i];
-            rooms[0][i] = new Sta(old.id(), old.localIndex(), 0, old.ac(), 3.0, 64.0, false);
+    private static void verifyFixedRuRotation() {
+        SimulationConfig cfg = SimulationConfig.defaults().withTopology(1, 8, 0.5);
+        Sta[][] rooms = IndoorTopology.createRooms(cfg, 88);
+        ShDarsScheduler scheduler = new ShDarsScheduler(cfg, new EesmSinrModel(cfg, rooms));
+        Sfu full = new Sfu(0, rooms[0]);
+        Sfu sparse = new Sfu(0, rooms[0]);
+        for (Sta sta : rooms[0]) {
+            int s = sta.localIndex();
+            Packet packet = new Packet(sta.id(), sta.id(), 0, sta.ac(), 0);
+            full.staQueues[s].enqueue(packet);
+            if (s % 2 == 1) sparse.staQueues[s].enqueue(packet);
         }
-        ChannelTruth truth = new ChannelTruth(flatCfg, 88);
-        ChannelReport report = new ChannelReport(flatCfg, 88);
-        ObssInterference obss = new ObssInterference(flatCfg, 88);
-        truth.advanceToCycle(0);
-        report.observeCycle(0, truth);
-        obss.advanceToCycle(0);
-
-        EesmSinrModel sinrModel = new EesmSinrModel(flatCfg, rooms, report, obss);
-        sinrModel.beginCycle(0);
-        ShDarsScheduler scheduler = new ShDarsScheduler(flatCfg, sinrModel);
-
-        SplittableRandom rng = new SplittableRandom(123);
-        for (int trial = 0; trial < 32; trial++) {
-            Sfu sfu = new Sfu(0, rooms[0]);
-            for (int s = 0; s < rooms[0].length; s++) {
-                int count = rooms[0][s].ac() == AccessCategory.VO ? rng.nextInt(1, 3) : rng.nextInt(1, 25);
-                long genUs = rng.nextInt(0, 8000);
-                for (int k = 0; k < count; k++) {
-                    sfu.staQueues[s].enqueue(new Packet((s * 100L) + k, s, 0, rooms[0][s].ac(), genUs));
+        for (RuTree80MHz.RuMode mode : RuTree80MHz.RuMode.values()) {
+            BitSet[] visited = new BitSet[8];
+            for (int i = 0; i < 8; i++) visited[i] = new BitSet();
+            for (int cycle = 0; cycle < 8; cycle++) {
+                var plan = scheduler.scheduleSfu(mode, full, cycle);
+                var partial = scheduler.scheduleSfu(mode, sparse, cycle);
+                verifyValidSchedule(plan);
+                verifyValidSchedule(partial);
+                check(plan.assignments().size() == 8 && partial.assignments().size() == 4,
+                        "one slot per non-empty station");
+                check(plan.assignments().containsAll(partial.assignments()),
+                        "empty queues must not move the other stations or change their links");
+                for (var a : plan.assignments()) {
+                    check(a.node().mode() == mode && a.node().size() == RuTree80MHz.RuSize.RU242,
+                            "only the requested RU242 mapping may be assigned");
+                    visited[a.localStaIndex()].set(a.subblock() * RuTree80MHz.TONE_GROUPS + a.node().groups()[0]);
                 }
-                sfu.staQueues[s].updateBsrSnapshot(10_000L);
             }
-            ShDarsScheduler.SfuSchedule plan = scheduler.scheduleSfu(
-                    SchemePolicy.SH_DARS, sfu, report.reportedLinearGain(), trial, 10_000L);
-            verifyValidSchedule(plan);
-            check(plan.modeLayout() == RuTree80MHz.SubblockModeLayout.RRU_RRU,
-                    "flat near-field channel must select pure RRU_RRU 100% of the time without spurious DRU switching");
+            for (BitSet slots : visited) check(slots.cardinality() == 8, "each STA visits all eight slots");
+        }
+
+        var rru = scheduler.scheduleSfu(RuTree80MHz.RuMode.RRU, full, 3);
+        var dru = scheduler.scheduleSfu(RuTree80MHz.RuMode.DRU, full, 3);
+        for (int i = 0; i < 8; i++) {
+            var r = rru.assignments().get(i);
+            var d = dru.assignments().get(i);
+            check(r.localStaIndex() == d.localStaIndex() && r.subblock() == d.subblock(),
+                    "both mappings use the same STA and subblock order");
+            check(r.link().equals(d.link()), "mapping must not alter MCS, scheduled count or forecast");
         }
     }
 
@@ -137,7 +136,7 @@ public final class SubblockTreeOptimizerTest {
             for (int s = 0; s < 6; s++) {
                 double sc = rng.nextInt(0, 100);
                 if (sc > 0) {
-                    grid.links[node.id()][s] = new EesmSinrModel.CandidateLink(0, 1, 1.0, 0.0, 1.0, sc);
+                    grid.links[node.id()][s] = new EesmSinrModel.CandidateLink(0, 1, 1.0, sc);
                 }
             }
         }

@@ -24,10 +24,19 @@ public final class ExperimentExporter {
     private record PairedComparison(SchemePolicy base, SchemePolicy treatment) {}
 
     private static final List<PairedComparison> PAIRED_COMPARISONS = List.of(
-            new PairedComparison(SchemePolicy.B1_BLIND_RRU_RAW, SchemePolicy.SH_DARS),
-            new PairedComparison(SchemePolicy.B2_LINK_AWARE_RRU_MEAN, SchemePolicy.SH_DARS),
-            new PairedComparison(SchemePolicy.B3_FULL_MODE_DARS, SchemePolicy.B4_HYBRID_MEAN),
-            new PairedComparison(SchemePolicy.B4_HYBRID_MEAN, SchemePolicy.SH_DARS));
+            new PairedComparison(SchemePolicy.BENCHMARK, SchemePolicy.SH_DARS),
+            new PairedComparison(SchemePolicy.BENCHMARK, SchemePolicy.RRU_AWARE),
+            new PairedComparison(SchemePolicy.RRU_AWARE, SchemePolicy.DARS),
+            new PairedComparison(SchemePolicy.RRU_AWARE, SchemePolicy.SH_DARS),
+            new PairedComparison(SchemePolicy.DARS, SchemePolicy.SH_DARS),
+            new PairedComparison(SchemePolicy.SH_DARS_RAW, SchemePolicy.SH_DARS),
+            new PairedComparison(SchemePolicy.RRU_REPORT, SchemePolicy.DRU_REPORT),
+            new PairedComparison(SchemePolicy.RRU_PLAN, SchemePolicy.DRU_PLAN),
+            new PairedComparison(SchemePolicy.RRU_PREDICT, SchemePolicy.DRU_PREDICT),
+            new PairedComparison(SchemePolicy.RRU_REPORT, SchemePolicy.RRU_PREDICT),
+            new PairedComparison(SchemePolicy.RRU_PLAN, SchemePolicy.RRU_PREDICT),
+            new PairedComparison(SchemePolicy.DRU_REPORT, SchemePolicy.DRU_PREDICT),
+            new PairedComparison(SchemePolicy.DRU_PLAN, SchemePolicy.DRU_PREDICT));
 
     private static final double[] STUDENT_T_975 = {
         Double.NaN, 12.70620, 4.30265, 3.18245, 2.77645, 2.57058, 2.44691, 2.36462, 2.30600, 2.26216,
@@ -64,7 +73,7 @@ public final class ExperimentExporter {
                 runtime.write(pt.suite() + "," + pt.name() + "," + job.seed() + "," + fmt(job.run().elapsedSeconds()) + "\n");
                 for (FttrUplinkSimulator.SchemeResult sr : job.run().schemeResults()) {
                     perSeed.write(pt.suite() + "," + pt.name() + "," + pt.sweepParam() + ","
-                            + fmt(pt.sweepValue()) + "," + job.seed() + "," + sr.policy().shortName);
+                            + fmt(pt.sweepValue()) + "," + job.seed() + "," + sr.policy().name());
                     Map<String, Double> values = sr.metrics();
                     for (String k : metricKeys) {
                         perSeed.write("," + fmt(values.get(k)));
@@ -79,7 +88,7 @@ public final class ExperimentExporter {
             }
         }
 
-        Files.writeString(csvDir.resolve("config_snapshot.json"), buildSnapshotJson(points, seeds, workers, wallSeconds));
+        Files.writeString(csvDir.resolve("config_snapshot.json"), buildSnapshotJson(points, seeds, workers, wallSeconds, jobs.get(0).run().schemeResults()));
     }
 
     private static void writePointSummaries(
@@ -97,7 +106,7 @@ public final class ExperimentExporter {
             for (SchemePolicy policy : presentPolicies) {
                 double[] vals = jobs.stream().mapToDouble(j -> metricOf(j, policy, key)).toArray();
                 ConfidenceInterval ci = computeCi95(vals);
-                summary.write(prefix + policy.shortName + "," + key + "," + formatCi(ci) + "\n");
+                summary.write(prefix + policy.name() + "," + key + "," + formatCi(ci) + "\n");
             }
             for (PairedComparison cmp : PAIRED_COMPARISONS) {
                 if (!presentPolicies.contains(cmp.base()) || !presentPolicies.contains(cmp.treatment())) {
@@ -107,7 +116,7 @@ public final class ExperimentExporter {
                         .mapToDouble(j -> metricOf(j, cmp.treatment(), key) - metricOf(j, cmp.base(), key))
                         .toArray();
                 ConfidenceInterval ci = computeCi95(deltas);
-                paired.write(prefix + cmp.base().shortName + "," + cmp.treatment().shortName + ","
+                paired.write(prefix + cmp.base().name() + "," + cmp.treatment().name() + ","
                         + key + "," + formatCi(ci) + "\n");
             }
         }
@@ -167,14 +176,12 @@ public final class ExperimentExporter {
             List<ConfigLoader.ScenarioPoint> points,
             int seeds,
             int workers,
-            double wallSeconds) {
+            double wallSeconds, List<FttrUplinkSimulator.SchemeResult> schemes) {
         List<String> acItems = new ArrayList<>();
         for (AccessCategory ac : AccessCategory.ORDER) {
             acItems.add(String.format(Locale.ROOT,
-                    "{\"ac\":\"%s\",\"bytes\":%d,\"deadline_us\":%d,\"weight\":%s,\"risk_lambda\":%s,"
-                            + "\"min_success\":%s,\"safety_zeta\":%s,\"kappa\":%s,\"offered_mbps\":%s}",
-                    ac.name(), ac.bytes, ac.deadlineUs, ac.weight, ac.riskLambda,
-                    ac.minSuccess, ac.safetyZeta, ac.kappa, ac.offeredRateMbps));
+                    "{\"ac\":\"%s\",\"bytes\":%d,\"deadline_us\":%d,\"offered_mbps\":%s}",
+                    ac.name(), ac.bytes, ac.deadlineUs, ac.offeredRateMbps));
         }
         List<String> pointItems = new ArrayList<>();
         for (ConfigLoader.ScenarioPoint pt : points) {
@@ -184,20 +191,25 @@ public final class ExperimentExporter {
         }
         return String.format(Locale.ROOT,
                 "{\n"
-                        + "  \"model\": \"SH-DARS Modular Closed-Loop FTTR Simulator\",\n"
-                        + "  \"schemes\": [\"B1\", \"B2\", \"B3\", \"B4\", \"SH_DARS\"],\n"
+                        + "  \"model\": \"FTTR RU242 mapping and predictive optical grants\",\n"
+                        + "  \"schemes\": [%s],\n"
                         + "  \"paired_seeds\": %d,\n"
                         + "  \"workers\": %d,\n"
                         + "  \"elapsed_wall_seconds\": %.3f,\n"
-                        + "  \"mcs_thresholds_db\": %s,\n"
-                        + "  \"eesm_beta\": %s,\n"
+                        + "  \"reference_packet_bits\": 11664, \"target_per\": 0.10,\n"
+                        + "  \"legacy_mcs_thresholds_db\": %s,\n"
+                        + "  \"bits_per_data_tone\": %s,\n"
+                        + "  \"legacy_eesm_beta\": %s,\n"
                         + "  \"access_categories\": [\n    %s\n  ],\n"
                         + "  \"scenarios\": [\n    %s\n  ]\n"
                         + "}\n",
+                schemes.stream().map(p -> "\"" + p.policy().name() + "\"")
+                        .collect(java.util.stream.Collectors.joining(", ")),
                 seeds,
                 workers,
                 wallSeconds,
                 Arrays.toString(EesmSinrModel.MCS_THRESHOLD_DB),
+                Arrays.toString(EesmSinrModel.BITS_PER_DATA_TONE),
                 Arrays.toString(EesmSinrModel.EESM_BETA),
                 String.join(",\n    ", acItems),
                 String.join(",\n    ", pointItems));

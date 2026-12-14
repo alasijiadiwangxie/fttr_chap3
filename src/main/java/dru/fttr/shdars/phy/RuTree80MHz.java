@@ -6,7 +6,7 @@ import java.util.BitSet;
 import java.util.List;
 
 /**
- * IEEE 802.11be/bn 80 MHz 子块标准资源二叉树（RRU 连续对齐树与 DRU 正交等距交织树）及子块模式组合定义。
+ * 80 MHz 子块系统级资源树（RRU 连续对齐树与 DRU 正交等距交织树）及子块模式组合定义。
  */
 public final class RuTree80MHz {
     public static final int TONE_GROUPS = 144;
@@ -56,6 +56,7 @@ public final class RuTree80MHz {
         }
 
         public static List<SubblockModeLayout> candidatesFor(int subblockCount, boolean allowDru, boolean allowHybrid) {
+            if (subblockCount != 1 && subblockCount != 2) throw new IllegalArgumentException("expected 80/160 MHz");
             List<SubblockModeLayout> all = subblockCount == 1 ? MODES_80 : MODES_160;
             List<SubblockModeLayout> filtered = new ArrayList<>(all.size());
             for (SubblockModeLayout layout : all) {
@@ -123,6 +124,7 @@ public final class RuTree80MHz {
     public final RuMode mode;
     public final RuNode root;
     public final List<RuNode> nodes;
+    public final List<RuNode> slots242;
     private final List<RuNode> builder = new ArrayList<>();
 
     private RuTree80MHz(RuMode mode) {
@@ -131,6 +133,7 @@ public final class RuTree80MHz {
         Arrays.setAll(all, i -> i);
         this.root = (mode == RuMode.RRU) ? buildRru(RuSize.RU996, all) : buildDru(null, all);
         this.nodes = List.copyOf(builder);
+        this.slots242 = nodes.stream().filter(n -> n.size() == RuSize.RU242).toList();
     }
 
     public static RuTree80MHz of(RuMode mode) {

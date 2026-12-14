@@ -1,4 +1,4 @@
-"""Render standalone SH-DARS sweep figures from the exported simulation CSV."""
+"""Render Chapter 3 controlled comparisons from the per-scenario means."""
 import argparse
 import csv
 import importlib.util
@@ -13,38 +13,32 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
-from matplotlib.transforms import Bbox
 
 ROOT = Path(__file__).resolve().parents[1]
 STYLE = ROOT / "assets" / "publication.mplstyle"
 DEFAULT_INPUT = Path(".codex-tmp", "shdars-quick")
-SCHEME_STYLES = {
-    "B1": ("B1", "orange", "^"),
-    "B2": ("B2", "purple", "D"),
-    "B3": ("B3", "gold_line", "o"),
-    "B4": ("B4", "blue", "^"),
-    "SH_DARS": ("SH-DARS", "teal", "s"),
-}
-SUITE_SPECS = {
-    "freq_selectivity": ("01_freq_selectivity", "Frequency-selective fading SD (dB)", 1.0, 2),
-    "csi_aging_obss": ("02_csi_aging_obss", "Adjacent-SFU 20 MHz OBSS probability (%)", 100.0, 8),
-    "psd_edge_ratio": ("03_psd_edge_ratio", "6 GHz LPI PSD-limited edge STA ratio (%)", 100.0, 25),
-    "scale_pon_load": ("04_scale_pon_load", r"STAs per SFU ($R_{\mathrm{PON}}$ = 2.5 Gb/s)", 1.0, 4),
-}
-SWEEP_METRICS = (
-    ("vi_p99_ms", "VI P99 end-to-end delay (ms)", 1.0),
-    ("vi_deadline_violation", "VI deadline violation ratio (%)", 100.0),
-    ("wireless_retrans_ratio", "Wireless decode failure ratio (%)", 100.0),
-    ("pon_pregrant_mismatch", "PON pre-grant mismatch ratio (%)", 100.0),
+WIRELESS = (
+    ("DRU_PREDICT", "DRU", "teal", "s"),
+    ("RRU_PREDICT", "RRU", "orange", "^"),
 )
-PON_METRICS = (
-    ("vi_spill_ratio", "VI spillover ratio (%)", ("B4", "SH_DARS")),
-    ("pon_overgrant_waste_ratio", "PON over-grant waste ratio (%)", ("B1", "SH_DARS")),
+PREGRANTS = (
+    ("DRU_PREDICT", "Predict", "teal", "s"),
+    ("DRU_PLAN", "Plan", "orange", "^"),
 )
-MODES = (
-    ("mode_rru_only_ratio", "RRU + RRU", "orange", False),
-    ("mode_hybrid_ratio", "Hybrid", "teal", False),
-    ("mode_dru_only_ratio", "DRU + DRU", "purple", True),
+ALL_GRANTS = PREGRANTS + (("DRU_REPORT", "Report", "purple", "D"),)
+SWEEPS = {
+    "interference": ("单个 20 MHz 子带受干扰概率 (%)", 100.0, 10),
+    "cesm": ("受扰子带信干噪比降幅 (dB)", 1.0, 2),
+    "strength": ("受扰子带信干噪比降幅 (dB)", 1.0, 2),
+    "capacity": ("光侧上行速率 (Gb/s)", 1.0, 2.5),
+}
+FIGURES = (
+    ("01_wireless_failure", "interference", "wireless_failure_ratio", "无线译码失败率 (%)", 100, WIRELESS),
+    ("02_forecast_rmse", "interference", "forecast_rmse_packets", "到达量预测均方根误差 (包)", 1, PREGRANTS),
+    ("03_strength_failure", "strength", "wireless_failure_ratio", "无线译码失败率 (%)", 100, WIRELESS),
+    ("03b_cesm_failure", "cesm", "wireless_failure_ratio", "无线译码失败率 (%)", 100, WIRELESS),
+    ("04_grant_waste", "capacity", "pon_overgrant_waste_ratio", "预授权空置率 (%)", 100, PREGRANTS),
+    ("05_optical_delay", "capacity", "optical_avg_us", "平均光段时延 (μs)", 1, ALL_GRANTS),
 )
 
 
@@ -74,32 +68,12 @@ def curves_overlap(values, previous, tolerance):
     return bool(gaps) and sum(gap <= tolerance for gap in gaps) / len(gaps) >= 2 / 3
 
 
-def place_line_legend(ax, handles, style):
-    labels = [handle.get_label() for handle in handles]
-    for corner in ("upper right", "upper left", "lower right", "lower left"):
-        legend = style.place_inside_legend(ax, handles, labels, loc=corner, fontsize=10)
-        ax.figure.canvas.draw()
-        box = legend.get_window_extent()
-        padding = 5 * ax.figure.dpi / 72
-        exclusion = Bbox.from_extents(box.x0 - padding, box.y0 - padding, box.x1 + padding, box.y1 + padding)
-        paths = [line.get_transform().transform_path(line.get_path()) for line in handles]
-        if (
-            ax.bbox.contains(box.x0, box.y0)
-            and ax.bbox.contains(box.x1, box.y1)
-            and not any(path.intersects_bbox(exclusion, filled=False) for path in paths)
-            and not any(exclusion.contains(x, y) for path in paths for x, y in path.vertices)
-        ):
-            return
-        legend.remove()
-    style.place_top_legend(ax, handles, labels, fontsize=10)
-
-
 def plot_metric(summary, ticks, samples, xlabel, metric, ylabel, scale, schemes, style):
     series = []
-    for scheme in schemes:
+    for scheme, label, role, marker in schemes:
         values = [summary.get((x, scheme, metric), math.nan) * scale for x in samples]
         if any(math.isfinite(value) for value in values):
-            series.append((scheme, values))
+            series.append(((label, role, marker), values))
     if not series:
         return None
 
@@ -115,8 +89,7 @@ def plot_metric(summary, ticks, samples, xlabel, metric, ylabel, scale, schemes,
     fig, ax = plt.subplots()
     handles = []
     dashed_count = 0
-    for idx, (scheme, values) in enumerate(series):
-        label, role, marker = SCHEME_STYLES[scheme]
+    for idx, ((label, role, marker), values) in enumerate(series):
         color = style.LAB_COLORS[role]
         if any(curves_overlap(values, previous, tolerance) for _, previous in series[:idx]):
             appearance = style.hollow_line_style(
@@ -134,57 +107,18 @@ def plot_metric(summary, ticks, samples, xlabel, metric, ylabel, scale, schemes,
     # Keep markers near zero fully inside the frame without adding negative ticks.
     ax.set_ylim(min(limits[0], low - 0.025 * axis_range), limits[-1])
     ax.set(xlabel=xlabel, ylabel=ylabel)
-    place_line_legend(ax, handles, style)
-    return fig
-
-
-def plot_mode_share(summary, ticks, samples, xlabel, step, style):
-    shares = [
-        [summary.get((sample, "SH_DARS", metric), math.nan) * 100 for metric, _, _, _ in MODES]
-        for sample in samples
-    ]
-    complete = [all(math.isfinite(value) for value in row) for row in shares]
-    if not any(complete):
-        return None
-
-    fig, ax = plt.subplots()
-    handles, labels = [], []
-    bottom = [0.0] * len(ticks)
-    for idx, (_, label, role, hatched) in enumerate(MODES):
-        values = [row[idx] if valid else math.nan for row, valid in zip(shares, complete)]
-        handles.append(style.draw_styled_bars(
-            ax, ticks, values, width=step * 0.55, bottom=bottom,
-            color=style.LAB_COLORS[role], hatched=hatched,
-        ))
-        labels.append(label)
-        bottom = [a + b for a, b in zip(bottom, values)]
-    style.configure_bar_axes(ax, y_step=25)
-    ax.set_xticks(ticks)
-    ax.set_ylim(0, 100)
-    ax.set(xlabel=xlabel, ylabel="Active SFU mode share (%)")
-    style.place_top_legend(ax, handles, labels, fontsize=10, is_bar=True)
+    style.place_legend_auto(ax, handles, [line.get_label() for line in handles], fontsize=10)
     return fig
 
 
 def build_figures(summaries, style):
-    breakdown = "psd_edge_ratio" if "psd_edge_ratio" in summaries else next(
-        (suite for suite in SUITE_SPECS if suite in summaries), None
-    )
-    for suite, (prefix, xlabel, scale, step) in SUITE_SPECS.items():
+    for name, suite, metric, ylabel, factor, schemes in FIGURES:
         if suite not in summaries:
             continue
+        xlabel, scale, step = SWEEPS[suite]
         summary = summaries[suite]
         ticks, samples = sweep_ticks(summary, scale, step)
-        for metric, ylabel, factor in SWEEP_METRICS:
-            yield f"{prefix}_{metric}", plot_metric(
-                summary, ticks, samples, xlabel, metric, ylabel, factor, SCHEME_STYLES, style
-            )
-        if suite == breakdown:
-            yield f"{prefix}_shdars_mode_share", plot_mode_share(summary, ticks, samples, xlabel, step, style)
-            for metric, ylabel, schemes in PON_METRICS:
-                yield f"{prefix}_{metric}", plot_metric(
-                    summary, ticks, samples, xlabel, metric, ylabel, 100.0, schemes, style
-                )
+        yield name, plot_metric(summary, ticks, samples, xlabel, metric, ylabel, factor, schemes, style)
 
 
 def main():
@@ -224,7 +158,7 @@ def main():
                 continue
             files = style.finalize_and_save(
                 figure, out / name, prop=prop, ft_font=font, save_svg=args.svg,
-                metadata={"Description": f"SH-DARS simulation with {seeds} paired seeds."},
+                metadata={"Description": f"FTTR uplink simulation with {seeds} paired seeds."},
             )
             exported.append(files[0].name)
 

@@ -5,17 +5,16 @@ import dru.fttr.shdars.config.SimulationConfig;
 import dru.fttr.shdars.entity.AccessCategory;
 import dru.fttr.shdars.entity.Mfu;
 import dru.fttr.shdars.entity.Sfu;
-import dru.fttr.shdars.mac.AmpduTransceiver;
+import dru.fttr.shdars.mac.AmpduTransceiver.ArrivalForecast;
+import dru.fttr.shdars.mac.AmpduTransceiver.WirelessCycleBatch;
 import dru.fttr.shdars.simulator.MetricsLedger;
 
 import java.util.ArrayDeque;
 import java.util.Arrays;
 
 /**
- * 125 us FTTR-PON 上行微帧三阶段动态带宽分配（DBA）执行器：
- * 阶段 1: 按优先级清算前期 DBRu 已确认光缓存积压；
- * 阶段 2: 拨付预授权独占 TDMA 时隙（未填满部分形成不可回收空转浪费，超出部分转入光积压）；
- * 阶段 3: 若微帧仍有剩余自由比特，尽力复用于已确认残余积压队列，并在帧末刷新 DBRu 账本。
+ * FTTR-PON 上行微帧分配。每个 AC 先服务已上报积压，再为本批次预留独占时隙。
+ * 未用时隙保持空闲，未发出的新到达在帧末上报，下一微帧起参与分配。
  */
 public final class PonMicroframeDba {
     public record FrameOutcome(
@@ -26,53 +25,78 @@ public final class PonMicroframeDba {
             long spilloverBits) {}
 
     private final SimulationConfig config;
-    private final SchemePolicy policy;
+    private final SchemePolicy.PreGrantMode preGrantMode;
     private final long frameCapacityBits;
     private final long guardOverheadBits;
     private final double bitsPerUs;
     private final boolean[] sfuActive;
-    private final int[] burstOrder;
+    private final int[] serviceOrder;
     private final int[][] oldSlots;
     private final int[][] newSlots;
     private final int[][] requestedSlots;
     private long remainingFreeBits;
+    private long lastFrameUs = -1;
     private int activeBurstCount;
 
     public PonMicroframeDba(SimulationConfig config, SchemePolicy policy) {
+        this(config, policy.preGrantMode);
+    }
+
+    public PonMicroframeDba(SimulationConfig config, SchemePolicy.PreGrantMode mode) {
         this.config = config;
-        this.policy = policy;
+        this.preGrantMode = mode;
         this.bitsPerUs = config.ponUpstreamGbps() * 1000.0;
         this.frameCapacityBits = (long) Math.floor(config.ponFrameUs() * bitsPerUs);
         this.guardOverheadBits = (long) Math.ceil(config.ponGuardUs() * bitsPerUs);
         int sfus = config.sfuCount();
         int acs = AccessCategory.ORDER.length;
         this.sfuActive = new boolean[sfus];
-        this.burstOrder = new int[sfus];
+        this.serviceOrder = new int[sfus];
         this.oldSlots = new int[sfus][acs];
         this.newSlots = new int[sfus][acs];
         this.requestedSlots = new int[sfus][acs];
     }
 
+    /** 批次 t 的预算供 t+1 使用。先兑现首帧授权，剩余需求由帧末已确认的实际积压取代，避免二次预留。 */
+    public void serveCycle(long startUs, Mfu mfu, WirelessCycleBatch batch, MetricsLedger metrics) {
+        if (startUs < 0 || startUs % config.wifiCycleUs() != 0
+                || (batch != null && batch.targetPonFrameUs() != startUs)) {
+            throw new IllegalArgumentException("PON cycle and batch must start at the same Wi-Fi boundary");
+        }
+        for (int offset = 0; offset < config.wifiCycleUs(); offset += config.ponFrameUs()) {
+            stepMicroframe(startUs + offset, mfu, offset == 0 ? batch : null, metrics);
+        }
+    }
+
     public FrameOutcome stepMicroframe(
             long frameStartUs,
             Mfu mfu,
-            AmpduTransceiver.WirelessCycleBatch arrivingBatch,
+            WirelessCycleBatch arrivingBatch,
             MetricsLedger metrics) {
-        if (arrivingBatch != null && arrivingBatch.targetPonFrameUs() != frameStartUs) {
+        if (frameStartUs <= lastFrameUs || frameStartUs % config.ponFrameUs() != 0
+                || (arrivingBatch != null && arrivingBatch.targetPonFrameUs() != frameStartUs)) {
             throw new IllegalArgumentException("Wireless batch target microframe mismatch");
         }
         if (arrivingBatch == null && mfu.totalOpticalBacklogPackets() == 0) {
+            lastFrameUs = frameStartUs;
+            metrics.recordPonFrameBits(frameStartUs, 0, 0, 0, frameCapacityBits);
             return new FrameOutcome(0L, 0L, 0L, 0L, 0L);
         }
 
-        // BWmap slot allocation is frozen strictly BEFORE observing decoded wireless arrivals
-        lockFrameBwmap(frameStartUs, mfu, arrivingBatch);
+        // 锁定 BWmap 时仅能取得已确认积压和调度阶段的到达预测。
+        ArrivalForecast[][] forecasts = arrivingBatch == null ? null : arrivingBatch.forecastsBySfuAc();
+        lockFrameBwmap(frameStartUs, mfu, forecasts);
 
         if (arrivingBatch != null) {
             for (Sfu.DecodedArrival arrival : arrivingBatch.decodedArrivals()) {
-                if (arrival.readyUs() > frameStartUs + 1e-9) {
+                if (arrival.packet().bits() != config.packetBits(arrival.packet().ac()))
+                    throw new IllegalArgumentException("wireless / optical payload length mismatch");
+                if (!Double.isFinite(arrival.readyUs()) || arrival.readyUs() > frameStartUs + 1e-9
+                        || arrival.readyUs() < arrival.packet().generatedUs()) {
                     throw new IllegalArgumentException("Causal violation: arrival ready after microframe start");
                 }
+            }
+            for (Sfu.DecodedArrival arrival : arrivingBatch.decodedArrivals()) {
                 mfu.sfus[arrival.packet().sfuId()].freshQueue(arrival.packet().ac()).addLast(arrival);
             }
         }
@@ -81,46 +105,55 @@ public final class PonMicroframeDba {
         long idleBits = 0L;
         long clippedBits = 0L;
         long spillBits = 0L;
-        double currentTimeUs = frameStartUs;
+        long occupiedBits = 0L;
 
-        for (int b = 0; b < activeBurstCount; b++) {
-            int s = burstOrder[b];
+        // 先按授权顺序传输。零授权的 SFU 同样需要统计裁剪和转入积压的包。
+        for (int s : serviceOrder) {
             Sfu sfu = mfu.sfus[s];
-            currentTimeUs += guardOverheadBits / bitsPerUs;
+            long budget = 0, firstGrant = 0, actual = 0;
+            int before = sfu.totalBacklogPackets();
+            int received = 0, forwarded = 0;
+            if (sfuActive[s]) {
+                occupiedBits += guardOverheadBits;
+            }
 
             for (AccessCategory ac : AccessCategory.ORDER) {
                 int a = ac.ordinal();
+                int bits = config.packetBits(ac);
                 int grantedOld = oldSlots[s][a];
                 for (int k = 0; k < grantedOld; k++) {
-                    currentTimeUs += ac.bits / bitsPerUs;
-                    Sfu.DecodedArrival delivered = sfu.pollBacklog(ac);
-                    metrics.recordPacketDelivered(delivered.packet(), currentTimeUs);
+                    occupiedBits += bits;
+                    metrics.recordPacketDelivered(sfu.pollBacklog(ac), frameStartUs + occupiedBits / bitsPerUs);
                 }
-                payloadBits += (long) grantedOld * ac.bits;
+                payloadBits += (long) grantedOld * bits;
 
                 ArrayDeque<Sfu.DecodedArrival> fresh = sfu.freshQueue(ac);
                 int actualArrivals = fresh.size();
                 int grantedNew = newSlots[s][a];
                 int directSent = Math.min(actualArrivals, grantedNew);
                 for (int k = 0; k < directSent; k++) {
-                    currentTimeUs += ac.bits / bitsPerUs;
-                    Sfu.DecodedArrival delivered = fresh.removeFirst();
-                    metrics.recordPacketDelivered(delivered.packet(), currentTimeUs);
+                    occupiedBits += bits;
+                    metrics.recordPacketDelivered(fresh.removeFirst(), frameStartUs + occupiedBits / bitsPerUs);
                 }
+                received += actualArrivals;
+                forwarded += grantedOld + directSent;
                 int unusedReserved = grantedNew - directSent;
-                // Exclusive TDMA reservation cannot be reclaimed by other SFUs in the same microframe
-                currentTimeUs += (double) unusedReserved * ac.bits / bitsPerUs;
+                occupiedBits += (long) unusedReserved * bits;
 
-                payloadBits += (long) directSent * ac.bits;
-                idleBits += (long) unusedReserved * ac.bits;
-                clippedBits += (long) (requestedSlots[s][a] - grantedNew) * ac.bits;
-                spillBits += (long) (actualArrivals - directSent) * ac.bits;
+                payloadBits += (long) directSent * bits;
+                idleBits += (long) unusedReserved * bits;
+                clippedBits += (long) (requestedSlots[s][a] - grantedNew) * bits;
+                spillBits += (long) (actualArrivals - directSent) * bits;
 
-                if (arrivingBatch != null) {
+                if (forecasts != null) {
+                    budget += (long) requestedSlots[s][a] * bits;
+                    firstGrant += (long) grantedNew * bits;
+                    actual += (long) actualArrivals * bits;
                     metrics.recordOpticalPregrant(
                             ac,
                             frameStartUs,
-                            arrivingBatch.forecastsBySfuAc()[s][a],
+                            preGrantMode,
+                            forecasts[s][a],
                             requestedSlots[s][a],
                             grantedNew,
                             directSent,
@@ -128,43 +161,21 @@ public final class PonMicroframeDba {
                 }
                 sfu.addSpilloverToBacklog(ac);
             }
-        }
-
-        // Account for inactive SFUs that received 0 slots due to frame saturation or 0 request
-        if (arrivingBatch != null) {
-            for (int s = 0; s < mfu.sfus.length; s++) {
-                if (sfuActive[s]) {
-                    continue;
-                }
-                Sfu sfu = mfu.sfus[s];
-                for (AccessCategory ac : AccessCategory.ORDER) {
-                    int a = ac.ordinal();
-                    int actualArrivals = sfu.freshQueue(ac).size();
-                    clippedBits += (long) requestedSlots[s][a] * ac.bits;
-                    spillBits += (long) actualArrivals * ac.bits;
-                    metrics.recordOpticalPregrant(
-                            ac,
-                            frameStartUs,
-                            arrivingBatch.forecastsBySfuAc()[s][a],
-                            requestedSlots[s][a],
-                            0,
-                            0,
-                            actualArrivals);
-                    sfu.addSpilloverToBacklog(ac);
-                }
+            if (forecasts != null) {
+                metrics.recordSfuBudget(frameStartUs, preGrantMode, budget, firstGrant, actual);
             }
-        }
-
-        // Refresh DBRu ledger at end of microframe for next PON frame & MFU optical backpressure
-        for (Sfu sfu : mfu.sfus) {
+            if (sfu.totalBacklogPackets() != before + received - forwarded) {
+                throw new IllegalStateException("Inconsistent SFU queue balance");
+            }
             sfu.refreshDbrLedger();
         }
 
         long totalGuardBits = (long) activeBurstCount * guardOverheadBits;
-        if (payloadBits + idleBits + totalGuardBits > frameCapacityBits
-                || currentTimeUs > frameStartUs + config.ponFrameUs() + 1e-6) {
-            throw new IllegalStateException("PON microframe exceeded physical bit or time budget");
+        if (occupiedBits != payloadBits + idleBits + totalGuardBits
+                || occupiedBits != frameCapacityBits - remainingFreeBits || occupiedBits > frameCapacityBits) {
+            throw new IllegalStateException("Inconsistent PON microframe bit budget");
         }
+        lastFrameUs = frameStartUs;
         metrics.recordPonFrameBits(frameStartUs, payloadBits, idleBits, totalGuardBits, frameCapacityBits);
         return new FrameOutcome(payloadBits, idleBits, totalGuardBits, clippedBits, spillBits);
     }
@@ -172,11 +183,10 @@ public final class PonMicroframeDba {
     private void lockFrameBwmap(
             long frameStartUs,
             Mfu mfu,
-            AmpduTransceiver.WirelessCycleBatch arrivingBatch) {
+            ArrivalForecast[][] forecasts) {
         int sfus = mfu.sfus.length;
         Arrays.fill(sfuActive, false);
         for (int s = 0; s < sfus; s++) {
-            Arrays.fill(oldSlots[s], 0);
             Arrays.fill(newSlots[s], 0);
             Arrays.fill(requestedSlots[s], 0);
         }
@@ -186,7 +196,7 @@ public final class PonMicroframeDba {
         long subIdx = (frameStartUs % config.wifiCycleUs()) / config.ponFrameUs();
         int rotation = Math.floorMod(subIdx + frameStartUs / config.wifiCycleUs(), sfus);
 
-        // Stage 1 (Confirmed Backlog) & Stage 2 (Pre-Grant) strictly ordered by AC priority VO > VI > BE > BK
+        // 各 AC 的已上报积压在同类预授权之前分配，所有策略使用相同的轮转起点。
         for (AccessCategory ac : AccessCategory.ORDER) {
             int a = ac.ordinal();
             for (int offset = 0; offset < sfus; offset++) {
@@ -194,47 +204,25 @@ public final class PonMicroframeDba {
                 int confirmed = mfu.sfus[s].confirmedBacklogPackets(ac);
                 oldSlots[s][a] = reservePackets(s, ac, confirmed);
             }
-            if (arrivingBatch != null) {
-                // Pass 2a: Allocate high-probability unbiased mean slots fairly across all SFUs first
-                // (prevents one SFU's speculative tail margin from crowding out another SFU's expected mean!)
-                int[] baseReq = new int[sfus];
+            if (forecasts != null) {
                 for (int offset = 0; offset < sfus; offset++) {
                     int s = (rotation + offset) % sfus;
-                    AmpduTransceiver.ArrivalForecast fc = arrivingBatch.forecastsBySfuAc()[s][a];
-                    int totalReq = policy.preGrantMode.requestPackets(
-                            ac,
-                            fc.scheduledPackets(),
-                            fc.meanPackets(),
-                            fc.packetVariance(),
-                            config.kappaScale());
-                    requestedSlots[s][a] = totalReq;
-                    int unbiasedMean = SchemePolicy.PreGrantMode.UNBIASED_MEAN.requestPackets(
-                            ac, fc.scheduledPackets(), fc.meanPackets(), fc.packetVariance(), 0.0);
-                    baseReq[s] = Math.min(totalReq, unbiasedMean);
-                    newSlots[s][a] = reservePackets(s, ac, baseReq[s]);
-                }
-                // Pass 2b: Allocate remaining risk-quantile safety margin (+kappa * sigma) ahead of lower-priority ACs
-                for (int offset = 0; offset < sfus; offset++) {
-                    int s = (rotation + offset) % sfus;
-                    int extraMargin = requestedSlots[s][a] - baseReq[s];
-                    if (extraMargin > 0 && newSlots[s][a] == baseReq[s]) {
-                        newSlots[s][a] += reservePackets(s, ac, extraMargin);
+                    ArrivalForecast fc = forecasts[s][a];
+                    if (!Double.isFinite(fc.meanPackets()) || fc.meanPackets() < 0
+                            || fc.meanPackets() > fc.scheduledPackets()) {
+                        throw new IllegalArgumentException("Arrival forecast outside the scheduled packet budget");
                     }
+                    int request = preGrantMode.requestPackets(fc.scheduledPackets(), fc.meanPackets());
+                    requestedSlots[s][a] = request;
+                    newSlots[s][a] = reservePackets(s, ac, request);
                 }
             }
         }
 
-        // Stage 3: Residual free capacity best-effort reuse for any unserved confirmed backlog on active SFUs
-        if (remainingFreeBits > 0) {
-            for (AccessCategory ac : AccessCategory.ORDER) {
-                int a = ac.ordinal();
-                for (int offset = 0; offset < sfus; offset++) {
-                    int s = (rotation + offset) % sfus;
-                    int residualConfirmed = mfu.sfus[s].confirmedBacklogPackets(ac) - oldSlots[s][a];
-                    if (residualConfirmed > 0) {
-                        oldSlots[s][a] += reservePackets(s, ac, residualConfirmed);
-                    }
-                }
+        int next = activeBurstCount;
+        for (int s = 0; s < sfus; s++) {
+            if (!sfuActive[s]) {
+                serviceOrder[next++] = s;
             }
         }
     }
@@ -243,17 +231,18 @@ public final class PonMicroframeDba {
         if (packetDemand <= 0) {
             return 0;
         }
+        int bits = config.packetBits(ac);
         long guardNeeded = sfuActive[sfuIdx] ? 0L : guardOverheadBits;
         if (remainingFreeBits <= guardNeeded) {
             return 0;
         }
-        int granted = (int) Math.min(packetDemand, (remainingFreeBits - guardNeeded) / ac.bits);
+        int granted = (int) Math.min(packetDemand, (remainingFreeBits - guardNeeded) / bits);
         if (granted > 0) {
             if (!sfuActive[sfuIdx]) {
                 sfuActive[sfuIdx] = true;
-                burstOrder[activeBurstCount++] = sfuIdx;
+                serviceOrder[activeBurstCount++] = sfuIdx;
             }
-            remainingFreeBits -= guardNeeded + (long) granted * ac.bits;
+            remainingFreeBits -= guardNeeded + (long) granted * bits;
         }
         return granted;
     }

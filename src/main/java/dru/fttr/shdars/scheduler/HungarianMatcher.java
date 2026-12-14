@@ -4,7 +4,7 @@ import java.util.Arrays;
 
 /**
  * 精确二分图最大权匹配求解器（Kuhn-Munkres / Hungarian 算法）。
- * 自动将较小维度作为外层行循环，复杂度严格为 O(min(R,C)^2 * max(R,C))，单次调用仅微秒级。
+ * 自动将较小维度作为外层行循环，复杂度严格为 O(min(R,C)^2 * max(R,C))。
  */
 public final class HungarianMatcher {
     private HungarianMatcher() {}
